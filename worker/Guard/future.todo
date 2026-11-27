@@ -1,0 +1,10 @@
+changing the cnd filed to info then check if the ip is {cdn, privet, none} , then we don't run httpx in privet ips . (if need not run httpx for cnd ether)
+add a api endpoint for searching on tech , title and etc ...
+add nuclei template 
+seperating dyn brute and sta brute 
+add fastly api 
+bash curl for terminal
+
+https://bontyme.com/enhancmenets/?pageId=[HERE]&ref=[HERE]&hidden=[HERE]
+
+https://bontyme.com/enhancmenets/?pageId=543wd[HERE]&ref=afeefa-23-asfaef-213f&hidden=here

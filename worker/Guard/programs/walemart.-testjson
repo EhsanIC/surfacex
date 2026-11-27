@@ -1,0 +1,6 @@
+{
+    "program_name": "superbet",
+    "scopes": ["superbet.ro"],
+    "ooscopes": ["x.time.mx", "y.asa.comm", "new.time.ir"]
+}
+

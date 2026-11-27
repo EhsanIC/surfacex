@@ -1,0 +1,36 @@
+
+running Crtsh module for 'time.ir'
+Executing commands: crtsh time.ir # GRAY -all 
+done for time.ir, results: 12 # GRAY -all
+[2025-09-29 12:19:43] Updated subdomain: accounts.time.ir
+[2025-09-29 12:19:43] Updated subdomain: api.time.ir
+[2025-09-29 12:19:43] Updated subdomain: mana.time.ir
+[2025-09-29 12:19:43] subdomain is not in scope: new.time.ir
+[2025-09-29 12:19:43] Updated subdomain: static.time.ir
+[2025-09-29 12:19:43] Inserted new subdomain: time.ir
+[2025-09-29 12:19:43] Updated subdomain: www.api.time.ir
+[2025-09-29 12:19:43] Updated subdomain: www.mana.time.ir
+[2025-09-29 12:19:43] Updated subdomain: www.new.time.ir
+[2025-09-29 12:19:43] Updated subdomain: www.static.time.ir
+[2025-09-29 12:19:43] Updated subdomain: www.time.ir
+
+
+
+running Subfinder module for 'time.ir'
+Executing commands: subfinder -d time.ir -all # GRAY -all
+done for time.ir, results: 15 # GRAY -all
+[2025-09-29 12:25:35] No update needed for subdomain: cdn.time.ir
+[2025-09-29 12:25:35] No update needed for subdomain: www.api.time.ir
+[2025-09-29 12:25:35] No update needed for subdomain: www.mana.time.ir
+[2025-09-29 12:25:35] No update needed for subdomain: www.time.ir
+[2025-09-29 12:25:35] No update needed for subdomain: mana.time.ir
+[2025-09-29 12:25:35] No update needed for subdomain: www.accounts.time.ir
+[2025-09-29 12:25:35] No update needed for subdomain: www.static.time.ir
+[2025-09-29 12:25:35] No update needed for subdomain: mail.time.ir
+[2025-09-29 12:25:35] No update needed for subdomain: accounts.time.ir
+[2025-09-29 12:25:35] No update needed for subdomain: api.time.ir
+[2025-09-29 12:25:35] No update needed for subdomain: webmail.time.ir
+[2025-09-29 12:25:35] No update needed for subdomain: static.time.ir
+[2025-09-29 12:25:35] No update needed for subdomain: 3dwww.time.ir
+[2025-09-29 12:25:35] subdomain is not in scope: new.time.ir
+[2025-09-29 12:25:35] No update needed for subdomain: www.new.time.ir

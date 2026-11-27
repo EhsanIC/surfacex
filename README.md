@@ -1,0 +1,127 @@
+# SurfaceX
+
+**A low-risk attack surface scanner for authorized security programs.**
+
+SurfaceX discovers and tracks the external footprint of a target: subdomains, DNS records, live web services, open ports, and known vulnerabilities. It is built around safety by default. Scans stay inside a defined scope, run slowly, and touch the target as little as possible.
+
+> **Status:** in active development. The core architecture is defined and the first version is being built.
+
+## Why SurfaceX
+
+Most recon tooling is a pile of fast, noisy scripts. SurfaceX is meant to be the opposite: a small, controlled system that keeps results organized over time and respects the limits of each program.
+
+- **Scope first.** Every result is checked against the program's scope. Nothing outside it is stored or scanned.
+- **Low impact.** Active stages use low request rates, short timeouts, and a minimal port list (80 and 443 by default).
+- **Opt-in stages.** Passive stages run by default. HTTP probing, port checks, and vulnerability checks are turned on deliberately, per program.
+- **Change tracking.** See what is new since the last scan, not just a long list of everything.
+- **Auditable.** Every scan records who started it, on what target, with which stages, and when.
+
+## Features
+
+| Stage | What it does | Touches the target |
+| --- | --- | --- |
+| Subdomains | Discovery with subfinder and crt.sh | No, third-party sources only |
+| DNS | Resolves names and reads records | DNS servers only |
+| HTTP probing | Status, title, technology | Yes, rate limited |
+| Ports | TCP connect check on allowed ports | Yes, 80 and 443 by default |
+| Vulnerabilities | Nuclei with safe templates | Yes, opt-in, flagged for manual review |
+
+## How it works
+
+SurfaceX has three parts that talk only through an HTTP API:
+
+```
+ ┌────────────┐      ┌────────────┐      ┌────────────┐
+ │ Dashboard  │ ───▶ │    API     │ ◀─── │   Worker   │
+ │  Next.js   │      │  FastAPI   │      │   Python   │
+ └────────────┘      └─────┬──────┘      └────────────┘
+                           │
+                     ┌─────▼──────┐
+                     │  Postgres  │
+                     └────────────┘
+```
+
+- **Dashboard** shows programs, scan jobs, and results, and creates new jobs.
+- **API** is the single source of truth. It handles auth, validation, scope checks, deduplication, and storage.
+- **Worker** runs the scans on a machine you control. It polls the API for jobs and sends results back over outbound HTTPS, so it needs no open ports and never holds database credentials.
+
+Because the parts only share the API contract, each one can be hosted, replaced, or rewritten on its own. The worker could move from Python to Go without touching the rest.
+
+## Tech stack
+
+- **Dashboard:** Next.js, TypeScript, Tailwind CSS
+- **API:** FastAPI (Python)
+- **Database:** PostgreSQL, with `JSONB` for raw tool output
+- **Worker:** Python, using subfinder, crt.sh, and Nuclei
+
+## Project structure
+
+```
+surfacex/
+  api/          # FastAPI backend
+  worker/       # Scanner worker
+  dashboard/    # Next.js frontend
+```
+
+## Getting started
+
+Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), [Bun](https://bun.sh/) (or Node.js), and a PostgreSQL database (local or hosted).
+
+```bash
+# API
+cd api
+uv venv --python 3.12
+uv pip install -r requirements.txt
+# set DATABASE_URL and WORKER_TOKEN, then:
+uv run uvicorn main:app --reload
+
+# Worker
+cd worker
+uv venv --python 3.12
+uv pip install -r requirements.txt
+# set API_URL and WORKER_TOKEN, then run the worker
+
+# Dashboard
+cd dashboard
+bun install
+bun run dev
+```
+
+### Configuration
+
+| Variable | Used by | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | API | Postgres connection string |
+| `WORKER_TOKEN` | API, Worker | Shared secret for worker authentication |
+| `API_URL` | Worker, Dashboard | Base URL of the API |
+
+Keep all secrets in environment variables and never commit them.
+
+## Deployment
+
+SurfaceX is designed to run on free tiers:
+
+- **Dashboard:** Vercel
+- **API:** Render
+- **Database:** Neon
+- **Worker:** your own machine or a small server
+
+Active scanning stages should always run from a machine you control, never from CI or shared sandboxes.
+
+## Roadmap
+
+- [x] Architecture and database design
+- [ ] API with worker authentication and job endpoints
+- [ ] Worker with subdomain discovery
+- [ ] Dashboard with programs, jobs, and results
+- [ ] DNS, HTTP probing, and limited port checks
+- [ ] Opt-in vulnerability checks
+- [ ] Scheduled scans
+
+## Responsible use
+
+SurfaceX is for security testing you are authorized to perform. Only scan targets that are in scope for a program you have permission to test, and follow each program's rules on rate limits and allowed techniques. You are responsible for how you use this tool.
+
+## License
+
+To be decided.

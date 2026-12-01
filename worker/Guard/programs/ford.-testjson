@@ -1,5 +1,0 @@
-{
-    "program_name": "time",
-    "scopes": ["time.com", "time.ir", "time.ca"],
-    "ooscopes": ["x.time.mx", "www.new.time.ir"]
-}

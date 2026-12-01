@@ -1,5 +1,0 @@
-Flask
-mongoengine
-pymongo
-dnspython
-tldextract

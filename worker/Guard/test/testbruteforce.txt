@@ -1,7 +1,0 @@
-new.time.ir
-mail.time.ir
-good.time.ir
-v2.time.ir
-admin.time.ir
-panel.time.ir
-stage.time.ir

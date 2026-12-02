@@ -1,6 +1,8 @@
 # secrets
 .env
 .env.*
+.env.test
+!.env.test.example
 
 # old code
 worker/reference/

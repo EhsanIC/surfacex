@@ -1,10 +1,10 @@
-"""Shared helpers for the API's scripts (seed.py, migrate.py)."""
+"""Shared settings loader: environment first, then the root .env (CRLF-safe)."""
 
 import os
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent.parent
 
 
 def setting(name: str, required: bool = False) -> str:

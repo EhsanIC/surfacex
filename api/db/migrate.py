@@ -3,8 +3,8 @@
 Each migration runs in its own transaction: it either fully applies or the
 database is left untouched and the error is shown.
 
-Usage:
-    python migrate.py
+Usage (from api/):
+    python db/migrate.py
 """
 
 import sys
@@ -12,7 +12,8 @@ from pathlib import Path
 
 import psycopg
 
-from db import database_url
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from db.settings import database_url
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 

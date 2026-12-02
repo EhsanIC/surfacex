@@ -3,13 +3,17 @@
 Idempotent: safe to run more than once. If the program already exists it is
 reused; a pending job is only created when no pending job exists for the domain.
 
-Usage:
-    python seed.py            # from api/, with DATABASE_URL set (or in ../.env)
+Usage (from api/):
+    python db/seed.py
 """
+
+import sys
+from pathlib import Path
 
 import psycopg
 
-from db import database_url
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from db.settings import database_url
 
 # Small test target. example.com is reserved for documentation, so scanning
 # it is safe and expected to return few or no subdomains.
@@ -17,7 +21,6 @@ PROGRAM_NAME = "Example Test Program"
 SCOPE = ["example.com"]
 STAGES = ["subdomains"]
 DOMAIN = "example.com"
-
 
 
 def main() -> None:

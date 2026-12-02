@@ -54,9 +54,9 @@ Each of these is a separate small step after the MVP works.
 
 ### Tasks
 
-- [ ] Write `api/schema.sql`
-- [ ] Choose local database: Docker Postgres or Neon
-- [ ] Write `api/seed.py` to insert one program and one test job
+- [x] Write `api/schema.sql`
+- [x] Choose local database: Docker Postgres or Neon
+- [x] Write `api/seed.py` to insert one program and one test job
 
 ---
 

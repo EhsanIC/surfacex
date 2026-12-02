@@ -9,7 +9,8 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./api/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+# Schema is applied by api/migrate.py after the database starts:
+#   cd api && python migrate.py
 
 volumes:
   pgdata:

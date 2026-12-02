@@ -1,11 +1,10 @@
--- SurfaceX schema (MVP: subdomain discovery only)
--- Apply with: psql "$DATABASE_URL" -f api/schema.sql
+-- 0001: initial schema (MVP: subdomain discovery only)
 
 -- Programs define what you are allowed to scan and which stages are on.
 CREATE TABLE IF NOT EXISTS programs (
     id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name           TEXT NOT NULL,
-    scope          TEXT[] NOT NULL DEFAULT '{}',          -- in-scope domains, e.g. '{example.com,*.example.com}'
+    scope          TEXT[] NOT NULL DEFAULT '{}',           -- in-scope domains, e.g. '{example.com,*.example.com}'
     enabled_stages TEXT[] NOT NULL DEFAULT '{subdomains}', -- opt-in stages per program
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );

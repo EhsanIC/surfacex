@@ -8,71 +8,20 @@ Run:
     uvicorn main:app --reload
 """
 
-import re
-import secrets
 from typing import Any
 
 import psycopg
-from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
+from psycopg.types.json import Json
 
-from db import database_url, setting
+from db import database_url
+from helpers import clean_source, in_scope, normalize_hostname
+from middleware import worker_auth_middleware
 
 app = FastAPI(title="SurfaceX API", version="0.1.0")
+app.middleware("http")(worker_auth_middleware)
 
-WORKER_TOKEN = setting("WORKER_TOKEN")
-
-
-# --------------------------------------------------------- auth middleware ----
-
-
-@app.middleware("http")
-async def worker_auth_middleware(request: Request, call_next):
-    """Token-check every /jobs request; other paths (health, docs) stay open."""
-    if request.url.path.startswith("/jobs"):
-        if not WORKER_TOKEN:
-            return JSONResponse(
-                status_code=500, content={"detail": "WORKER_TOKEN is not configured"}
-            )
-        token = request.headers.get("x-worker-token", "")
-        if not secrets.compare_digest(token, WORKER_TOKEN):
-            return JSONResponse(
-                status_code=401, content={"detail": "invalid worker token"}
-            )
-    return await call_next(request)
-
-
-# ------------------------------------------------------------ cleaning ----
-
-_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$")
-_SOURCE_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
-
-
-def normalize_hostname(value: str) -> str | None:
-    """Lowercase, strip '*.' prefixes and trailing dots; None if not a hostname."""
-    host = value.strip().lower().rstrip(".")
-    if host.startswith("*."):
-        host = host[2:]
-    host = host.rstrip(".")
-    if not _HOST_RE.fullmatch(host):
-        return None
-    return host
-
-
-def clean_source(value: str) -> str:
-    return value.strip().lower() if _SOURCE_RE.fullmatch(value.strip().lower()) else "unknown"
-
-
-def in_scope(hostname: str, scope: list[str]) -> bool:
-    """Exact match or subdomain of any scope entry ('*.example.com' ≈ 'example.com')."""
-    for entry in scope:
-        base = entry.strip().lower().rstrip(".")
-        if base.startswith("*."):
-            base = base[2:]
-        if hostname == base or hostname.endswith("." + base):
-            return True
-    return False
 
 
 # ------------------------------------------------------------ endpoints ----
@@ -87,20 +36,18 @@ def health() -> dict:
 def next_job() -> Any:
     """Claim one pending job (FOR UPDATE SKIP LOCKED) and mark it running."""
     claim_sql = """
-        UPDATE jobs SET status = 'running', started_at = now()
-        WHERE id = (
-            SELECT j.id FROM jobs j
-            WHERE j.status = 'pending'
-            ORDER BY j.id
+        UPDATE jobs j
+        SET status = 'running', started_at = now()
+        FROM programs p
+        WHERE j.id = (
+            SELECT id FROM jobs
+            WHERE status = 'pending'
+            ORDER BY id
             FOR UPDATE SKIP LOCKED
             LIMIT 1
         )
-        RETURNING
-            jobs.id,
-            jobs.program_id,
-            jobs.domain,
-            jobs.stages,
-            programs.scope
+        AND p.id = j.program_id
+        RETURNING j.id, j.program_id, j.domain, j.stages, p.scope
     """
     with psycopg.connect(database_url()) as conn, conn.cursor() as cur:
         cur.execute(claim_sql)
@@ -141,7 +88,6 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
             continue
         by_host.setdefault(host, set()).add(clean_source(item.source))
     found = len(by_host)
-    dropped = invalid  # grows below with out-of-scope count
 
     with psycopg.connect(database_url()) as conn, conn.cursor() as cur:
         with conn.transaction():
@@ -163,10 +109,11 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
                     status_code=409, detail=f"job is {status!r}, not 'running'"
                 )
 
+            out_of_scope = 0
             inserted_new = 0
             for host, sources in by_host.items():
                 if not in_scope(host, scope):
-                    dropped += 1
+                    out_of_scope += 1
                     continue
                 raw = dict(payload.raw or {})
                 raw["job_id"] = job_id
@@ -183,11 +130,12 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
                         raw = EXCLUDED.raw
                     RETURNING (xmax = 0) AS inserted
                     """,
-                    (program_id, host, sorted(sources), psycopg.types.json.Json(raw)),
+                    (program_id, host, sorted(sources), Json(raw)),
                 )
                 if cur.fetchone()[0]:
                     inserted_new += 1
-            updated = found - dropped - inserted_new
+            dropped = invalid + out_of_scope
+            updated = found - out_of_scope - inserted_new
 
             cur.execute(
                 """

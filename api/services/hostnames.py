@@ -6,7 +6,10 @@ define what the API accepts: hostname shape, source tags, and scope.
 
 import re
 
-_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$")
+# One DNS label: no empty labels (so no "a..b"), no leading/trailing hyphens.
+# Underscores are allowed because DNS records such as _dmarc are in scope.
+_LABEL = r"[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?"
+_HOST_RE = re.compile(rf"^{_LABEL}(?:\.{_LABEL})*$")
 _SOURCE_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 
 
@@ -29,6 +32,9 @@ def clean_source(value: str) -> str:
 
 def in_scope(hostname: str, scope: list[str]) -> bool:
     """Exact match or subdomain of any scope entry ('*.example.com' ≈ 'example.com')."""
+    # Normalize here too: this is the safety-critical check, so it must not
+    # depend on the caller having cleaned the hostname first.
+    hostname = hostname.strip().lower().rstrip(".")
     for entry in scope:
         base = entry.strip().lower().rstrip(".")
         if base.startswith("*."):

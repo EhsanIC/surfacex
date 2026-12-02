@@ -161,3 +161,123 @@ Set up this app on Neon.
 4. Wire each service into the app's code using those env vars. Consult the installed Neon agent skills for best practices, e.g., what database driver to use given the app architecture and hosting runtime.
 5. Prove it works: `npm run build` must pass, then start the app, each wired service must be tested to prove it works end to end.
 6. Report what changed, the command output that proves step 5, and anything that failed.
+
+
+## folder structure
+surfacex/
+  .gitignore                  # .env, .env.*, reference/, .venv/, node_modules/, .next/, __pycache__/
+  README.md
+  docs/
+    mvp-requirements.md
+  reference/                  # personal notes, not committed
+
+  api/
+    main.py                   # create app, middleware, include_router, /health
+    config.py                 # read env vars once (DATABASE_URL, WORKER_TOKEN, admin login)   (later)
+    schemas.py                # Pydantic request/response models
+    dependencies.py           # require_worker, require_admin                                  (later)
+    requirements.txt
+    requirements-dev.txt      # pytest, httpx
+    pytest.ini
+    .env.example              # committed, with dummy values
+    .env                      # not committed
+    .env.test                 # not committed
+
+    db/
+      __init__.py             # re-exports database_url / pool
+      connection.py           # database_url(), connection pool
+      migrate.py
+      seed.py
+      migrations/
+        001_init.sql
+
+    middleware/
+      __init__.py
+      auth.py                 # worker token check
+
+    routers/
+      __init__.py
+      worker.py               # /jobs/next, /jobs/{id}/results, /jobs/{id}/fail
+      auth.py                 # POST /login (admin)                                            (later)
+      programs.py             # GET/POST /programs                                             (later)
+      jobs.py                 # POST /jobs, GET /jobs, GET /jobs/{id}                          (later)
+      subdomains.py           # GET /programs/{id}/subdomains                                  (later)
+
+    services/
+      __init__.py
+      hostnames.py            # normalize_hostname, clean_source, in_scope
+      stuck_jobs.py           # re-queue jobs stuck in running                                 (later)
+
+    tests/
+      conftest.py
+      test_hostnames.py
+      test_worker.py
+      test_programs.py        #                                                                (later)
+      api/
+      
+    schemas/
+      __init__.py
+      worker.py        # SubdomainIn, ResultsIn, FailIn
+      programs.py      # later
+      jobs.py          # later
+      subdomains.py    # later
+
+  worker/
+    main.py                   # loop: poll, run job, post results, back off
+    config.py                 # API_URL, WORKER_TOKEN, timeouts
+    client.py                 # API calls with retry and backoff
+    cleaning.py               # lowercase, strip, dedupe within the run
+    stages/
+      __init__.py
+      subdomains.py           # runs subfinder + crt.sh, merges results
+    tools/
+      __init__.py
+      subfinder.py            # subprocess wrapper with timeout
+      crtsh.py                # HTTP query with timeout
+    requirements.txt
+    requirements-dev.txt
+    .env.example
+    .env                      # not committed
+    tests/
+      test_cleaning.py
+      test_crtsh.py
+
+  dashboard/
+    package.json
+    tsconfig.json
+    next.config.ts
+    .env.example              # API_URL
+    .env.local                # not committed
+    middleware.ts             # redirect to /login when no session
+    app/
+      layout.tsx
+      globals.css
+      login/
+        page.tsx
+      (app)/                  # route group for logged-in pages
+        layout.tsx            # nav, session check
+        programs/
+          page.tsx            # programs list + create form
+          [id]/
+            page.tsx          # subdomain results table, "Start scan" button
+        jobs/
+          page.tsx            # jobs list with status
+    components/
+      programs/
+      jobs/
+      subdomains/
+      ui/                     # buttons, badges, table
+    lib/
+      api.ts                  # apiFetch
+      auth.ts                 # session helpers
+      types.ts                # response types matching the API
+    hooks/                    # SWR hooks per resource
+
+## What stays where
+  File	Contains
+  main.py	Create app, add middleware, include_router lines, /health
+  routers/worker.py	/jobs/next, /jobs/{id}/results, /jobs/{id}/fail
+  services/hostnames.py	Cleaning and scope functions
+  schemas.py	SubdomainIn, ResultsIn, FailIn
+
+## "find all the implicit state machines in my app."

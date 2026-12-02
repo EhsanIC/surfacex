@@ -64,9 +64,9 @@ Each of these is a separate small step after the MVP works.
 
 ### Worker endpoints
 
-- [ ] Worker token auth (header check, separate from user login)
-- [ ] `GET /jobs/next`: return one pending job and mark it `running` (use `FOR UPDATE SKIP LOCKED`)
-- [ ] `POST /jobs/{id}/results`:
+- [x] Worker token auth (header check, separate from user login)
+- [x] `GET /jobs/next`: return one pending job and mark it `running` (use `FOR UPDATE SKIP LOCKED`)
+- [x] `POST /jobs/{id}/results`:
   - check the job exists and is `running`
   - validate the payload with Pydantic
   - normalize hostnames (lowercase, strip `*.` and trailing dots)
@@ -74,8 +74,8 @@ Each of these is a separate small step after the MVP works.
   - upsert subdomains (`INSERT ... ON CONFLICT DO UPDATE`), set `first_seen` or `last_seen`
   - mark the job `done` and store summary counts
   - run the write steps in one transaction
-  - return `{ "status": "ok", "new": N, "updated": N, "dropped": N }`
-- [ ] `POST /jobs/{id}/fail`: mark the job `failed` and store the error message
+  - return `{ "status": "ok", "found": N, "new": N, "updated": N, "dropped": N }`; the counts always satisfy `found = new + updated + dropped` (`dropped` is out-of-scope only, invalid hostnames are logged and not counted)
+- [x] `POST /jobs/{id}/fail`: mark the job `failed` and store the error message
 - [ ] Re-queue jobs stuck in `running` for too long
 
 ### Dashboard endpoints

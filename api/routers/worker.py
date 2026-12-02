@@ -9,6 +9,7 @@ from psycopg.types.json import Json
 
 from db import database_url
 from schemas import FailIn, ResultsIn
+from services import stuck_jobs
 from services.hostnames import clean_source, in_scope, normalize_hostname
 
 router = APIRouter(prefix="/jobs", tags=["worker"])
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 @router.get("/next")
 def next_job() -> Any:
-    """Claim one pending job (FOR UPDATE SKIP LOCKED) and mark it running."""
+    """Requeue timed-out jobs, then claim one pending job and mark it running."""
     claim_sql = """
         UPDATE jobs j
         SET status = 'running', started_at = now()
@@ -34,6 +35,9 @@ def next_job() -> Any:
         RETURNING j.id, j.program_id, j.domain, j.stages, p.scope
     """
     with psycopg.connect(database_url()) as conn, conn.cursor() as cur:
+        # Recover jobs whose worker died before claiming, so this same poll can
+        # pick one up. Both statements share one transaction.
+        stuck_jobs.requeue_stuck(conn)
         cur.execute(claim_sql)
         row = cur.fetchone()
     if row is None:

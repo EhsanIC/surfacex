@@ -1,5 +1,6 @@
 """Worker endpoints: claim jobs, post results, report failures."""
 
+import logging
 from typing import Any
 
 import psycopg
@@ -11,6 +12,8 @@ from schemas import FailIn, ResultsIn
 from services.hostnames import clean_source, in_scope, normalize_hostname
 
 router = APIRouter(prefix="/jobs", tags=["worker"])
+
+logger = logging.getLogger(__name__)
 
 
 @router.get("/next")
@@ -58,6 +61,10 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
             continue
         by_host.setdefault(host, set()).add(clean_source(item.source))
     found = len(by_host)
+    if invalid:
+        # Invalid hostnames never became candidates, so they are not part of
+        # found/dropped; log them so a noisy worker is still visible.
+        logger.warning("job %s: ignored %d invalid hostname(s)", job_id, invalid)
 
     with psycopg.connect(database_url()) as conn, conn.cursor() as cur:
         with conn.transaction():
@@ -104,7 +111,10 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
                 )
                 if cur.fetchone()[0]:
                     inserted_new += 1
-            dropped = invalid + out_of_scope
+            # Counts always reconcile: found = new + updated + dropped.
+            # "dropped" means out of scope only; invalid inputs are logged and
+            # excluded from every counter.
+            dropped = out_of_scope
             updated = found - out_of_scope - inserted_new
 
             cur.execute(

@@ -93,6 +93,8 @@ bun run dev
 | --- | --- | --- |
 | `DATABASE_URL` | API | Postgres connection string |
 | `WORKER_TOKEN` | API, Worker | Shared secret for worker authentication |
+| `STUCK_JOB_TIMEOUT_SECONDS` | API | Seconds a job may stay `running` before it is requeued (default 1800) |
+| `MAX_JOB_ATTEMPTS` | API | Claims before a stuck job is marked failed (default 3) |
 | `API_URL` | Worker, Dashboard | Base URL of the API |
 
 Keep all secrets in environment variables and never commit them.

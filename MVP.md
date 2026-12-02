@@ -76,7 +76,7 @@ Each of these is a separate small step after the MVP works.
   - run the write steps in one transaction
   - return `{ "status": "ok", "found": N, "new": N, "updated": N, "dropped": N }`; the counts always satisfy `found = new + updated + dropped` (`dropped` is out-of-scope only, invalid hostnames are logged and not counted)
 - [x] `POST /jobs/{id}/fail`: mark the job `failed` and store the error message
-- [ ] Re-queue jobs stuck in `running` for too long
+- [x] Re-queue jobs stuck in `running` for too long
 
 ### Dashboard endpoints
 
@@ -93,6 +93,8 @@ Each of these is a separate small step after the MVP works.
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string |
 | `WORKER_TOKEN` | Shared secret for worker auth |
+| `STUCK_JOB_TIMEOUT_SECONDS` | Seconds a job may stay `running` before it is requeued (default 1800) |
+| `MAX_JOB_ATTEMPTS` | Claims before a stuck job is marked failed (default 3) |
 | Admin credentials | Single admin login for the dashboard |
 
 ---
@@ -206,12 +208,13 @@ surfacex/
     services/
       __init__.py
       hostnames.py            # normalize_hostname, clean_source, in_scope
-      stuck_jobs.py           # re-queue jobs stuck in running                                 (later)
+      stuck_jobs.py           # re-queue jobs stuck in running
 
     tests/
       conftest.py
       test_hostnames.py
       test_worker.py
+      test_stuck_jobs.py
       test_programs.py        #                                                                (later)
       api/
       

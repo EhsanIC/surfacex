@@ -3,6 +3,7 @@
 .env.*
 .env.test
 !.env.test.example
+!.env.example
 
 # old code
 worker/reference/

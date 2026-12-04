@@ -1,18 +1,18 @@
-"""Shared settings loader: environment first, then the root .env (CRLF-safe)."""
+"""Shared settings loader: environment first, then api/.env (CRLF-safe)."""
 
 import os
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent.parent
+APP_DIR = Path(__file__).resolve().parent.parent
 
 
 def setting(name: str, required: bool = False) -> str:
-    """Named setting from the environment, falling back to ../.env (CRLF-safe)."""
+    """Named setting from the environment, falling back to api/.env (CRLF-safe)."""
     value = os.environ.get(name, "").strip()
     if value:
         return value
-    env_file = ROOT / ".env"
+    env_file = APP_DIR / ".env"
     if env_file.exists():
         for line in env_file.read_text(encoding="utf-8").splitlines():
             line = line.strip().rstrip("\r")

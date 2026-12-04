@@ -30,6 +30,19 @@ def clean_source(value: str) -> str:
     return value if _SOURCE_RE.fullmatch(value) else "unknown"
 
 
+def normalize_scope(entries: list[str]) -> list[str]:
+    """Clean and dedupe scope entries; drop anything that is not a hostname."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for entry in entries:
+        host = normalize_hostname(entry)
+        if host is None or host in seen:
+            continue
+        seen.add(host)
+        cleaned.append(host)
+    return cleaned
+
+
 def in_scope(hostname: str, scope: list[str]) -> bool:
     """Exact match or subdomain of any scope entry ('*.example.com' ≈ 'example.com')."""
     # Normalize here too: this is the safety-critical check, so it must not

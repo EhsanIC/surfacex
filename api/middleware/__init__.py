@@ -1,3 +1,5 @@
-"""HTTP middleware for the SurfaceX API."""
+"""HTTP middleware for the SurfaceX API.
 
-from .auth import worker_auth_middleware
+Auth now lives in ``services/auth.py`` as route dependencies; this package is
+kept for future middleware (CORS/session are configured in ``main.py``).
+"""

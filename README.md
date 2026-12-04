@@ -95,7 +95,14 @@ bun run dev
 | `WORKER_TOKEN` | API, Worker | Shared secret for worker authentication |
 | `STUCK_JOB_TIMEOUT_SECONDS` | API | Seconds a job may stay `running` before it is requeued (default 1800) |
 | `MAX_JOB_ATTEMPTS` | API | Claims before a stuck job is marked failed (default 3) |
+| `ADMIN_USERNAME` | API | Single dashboard admin username |
+| `ADMIN_PASSWORD` | API | Single dashboard admin password |
+| `SESSION_SECRET` | API | Signs the dashboard login cookie |
+| `SESSION_COOKIE_SECURE` | API | Set to `true` on HTTPS; the cookie is HttpOnly + SameSite=Lax |
+| `ALLOWED_ORIGINS` | API | Comma-separated dashboard origins allowed by CORS |
 | `API_URL` | Worker, Dashboard | Base URL of the API |
+
+The dashboard should call the API through Next.js (rewrites or route handlers), so the browser only ever talks to one origin. That keeps the admin session cookie first-party and avoids cross-site cookie and CSRF problems; set `SESSION_COOKIE_SECURE=true` once the API is on HTTPS.
 
 Keep all secrets in environment variables and never commit them.
 

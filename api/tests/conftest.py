@@ -15,8 +15,13 @@ API_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = API_DIR.parent
 
 WORKER_TOKEN = "test-token"
-# middleware/auth.py expects the raw token in this header.
+# services/auth.py expects the raw token in this header.
 AUTH = {"x-worker-token": WORKER_TOKEN}
+
+ADMIN_USERNAME = "admin"
+ADMIN_PASSWORD = "test-password"
+SESSION_SECRET = "test-session-secret"
+ALLOWED_ORIGINS = "http://localhost:3000"
 
 
 def _env_file_value(path: Path, name: str) -> str | None:
@@ -55,6 +60,15 @@ def _same_database(left: str, right: str) -> bool:
     return left_id is not None and left_id == right_id
 
 
+@pytest.fixture(autouse=True)
+def _reset_login_limiter():
+    """Keep the in-memory login limiter from leaking between tests."""
+    from services import rate_limit
+
+    rate_limit.reset()
+    yield
+
+
 @pytest.fixture(scope="session")
 def test_database_url() -> str:
     """The throwaway database URL, after checking it is not the real one."""
@@ -62,8 +76,8 @@ def test_database_url() -> str:
     if not url:
         pytest.skip("TEST_DATABASE_URL not set")
 
-    # db/settings.py reads the repo-root .env; api/.env is checked too in case
-    # the layout changes. Never let the truncating tests touch either database.
+    # db/settings.py reads api/.env; the repo root is checked too in case the
+    # layout changes. Never let the truncating tests touch either database.
     for env_file in (API_DIR / ".env", REPO_ROOT / ".env"):
         real = _env_file_value(env_file, "DATABASE_URL")
         if real and _same_database(url, real):
@@ -75,15 +89,20 @@ def test_database_url() -> str:
     return url
 
 
-@pytest.fixture(scope="session")
-def client(test_database_url: str):
-    """TestClient for the app, with settings pinned to the test database.
-
-    The environment is set *before* importing ``main``: the worker auth
-    middleware captures WORKER_TOKEN at import time.
-    """
+def _configure_env(test_database_url: str) -> None:
+    """Pin every setting before ``main`` is imported (auth reads them once)."""
     os.environ["DATABASE_URL"] = test_database_url
     os.environ["WORKER_TOKEN"] = WORKER_TOKEN
+    os.environ["ADMIN_USERNAME"] = ADMIN_USERNAME
+    os.environ["ADMIN_PASSWORD"] = ADMIN_PASSWORD
+    os.environ["SESSION_SECRET"] = SESSION_SECRET
+    os.environ["ALLOWED_ORIGINS"] = ALLOWED_ORIGINS
+
+
+@pytest.fixture(scope="session")
+def client(test_database_url: str):
+    """TestClient for the app, with settings pinned to the test database."""
+    _configure_env(test_database_url)
 
     from fastapi.testclient import TestClient
 
@@ -91,6 +110,30 @@ def client(test_database_url: str):
 
     with TestClient(app) as test_client:
         yield test_client
+
+
+@pytest.fixture(scope="session")
+def anon_client(test_database_url: str):
+    """A separate client with no session cookie, for auth checks."""
+    _configure_env(test_database_url)
+
+    from fastapi.testclient import TestClient
+
+    from main import app
+
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+@pytest.fixture()
+def admin(client):
+    """The shared client, logged in as the single admin."""
+    response = client.post(
+        "/auth/login",
+        json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD},
+    )
+    assert response.status_code == 200, response.text
+    return client
 
 
 @pytest.fixture(scope="session")

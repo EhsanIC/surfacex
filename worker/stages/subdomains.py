@@ -48,10 +48,12 @@ def run(
             f"all sources failed or were skipped: {details}"
         )
     if not any(result.error is None for result in results):
-        details = "; ".join(
+        details = [
             f"{result.name}: {result.error}" for result in results
-        )
-        raise AllSourcesFailed(f"all sources failed: {details}")
+        ] + [
+            f"{name}: skipped ({reason})" for name, reason in skipped.items()
+        ]
+        raise AllSourcesFailed(f"all sources failed: {'; '.join(details)}")
 
     cleaned: list[SourceResult] = []
     sources_summary: dict[str, dict] = {

@@ -120,6 +120,21 @@ class TestSubdomainStage:
                 skipped_sources={"chaos": "no api key"},
             )
 
+    def test_failed_and_skipped_sources_are_both_reported(self):
+        with pytest.raises(AllSourcesFailed) as excinfo:
+            run_stage(
+                "example.com",
+                [FakeSource("crtsh", error=RuntimeError("down"))],
+                timeout=5,
+                delay=0,
+                sleep=lambda _: None,
+                skipped_sources={"chaos": "no api key"},
+            )
+
+        message = str(excinfo.value)
+        assert "crtsh: RuntimeError: down" in message
+        assert "chaos: skipped (no api key)" in message
+
     def test_one_source_with_zero_hosts_still_completes(self):
         payload = run_stage(
             "example.com",

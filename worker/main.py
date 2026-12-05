@@ -13,7 +13,7 @@ import time
 from client import ApiClient, ApiError
 from config import Settings
 from logging_setup import configure
-from sources import enabled_sources
+from sources import build_sources
 from stages import SUPPORTED_STAGES
 from stages.subdomains import AllSourcesFailed, run as run_subdomains_stage
 
@@ -22,7 +22,15 @@ logger = logging.getLogger(__name__)
 _BACKOFF_CAP_SECONDS = 60.0
 
 
-def process_job(client: ApiClient, job: dict, settings: Settings, sources, *, sleep=time.sleep) -> None:
+def process_job(
+    client: ApiClient,
+    job: dict,
+    settings: Settings,
+    sources,
+    *,
+    sleep=time.sleep,
+    skipped_sources: dict[str, str] | None = None,
+) -> None:
     """Run one claimed job and report the outcome to the API."""
     job_id = job.get("id")
     domain = job.get("domain") or ""
@@ -44,6 +52,7 @@ def process_job(client: ApiClient, job: dict, settings: Settings, sources, *, sl
             delay=settings.source_delay,
             sleep=sleep,
             requested_stages=requested,
+            skipped_sources=skipped_sources,
         )
     except AllSourcesFailed as exc:
         logger.warning("job %s failed: %s", job_id, exc)
@@ -78,6 +87,7 @@ def run_forever(
     sleep=time.sleep,
     once: bool = False,
     should_stop=None,
+    skipped_sources: dict[str, str] | None = None,
 ) -> None:
     """Poll for jobs until ``once`` completes or ``should_stop`` is true."""
     should_stop = should_stop or (lambda: False)
@@ -105,7 +115,14 @@ def run_forever(
             sleep(settings.poll_interval)
             continue
 
-        process_job(client, job, settings, sources, sleep=sleep)
+        process_job(
+            client,
+            job,
+            settings,
+            sources,
+            sleep=sleep,
+            skipped_sources=skipped_sources,
+        )
         if once:
             return
 
@@ -137,15 +154,33 @@ def main(argv: list[str] | None = None) -> int:
     configure(settings.log_level)
 
     try:
-        sources = enabled_sources(
+        selection = build_sources(
             settings.enabled_sources,
+            source_max_bytes=settings.source_max_bytes,
+            wayback_max_bytes=settings.wayback_max_bytes,
+            source_retry_attempts=settings.source_retry_attempts,
             crtsh_base_url=settings.crtsh_base_url,
             crtsh_max_bytes=settings.crtsh_max_bytes,
-            source_retry_attempts=settings.source_retry_attempts,
+            chaos_api_key=settings.chaos_api_key,
+            virustotal_api_key=settings.virustotal_api_key,
+            virustotal_limit=settings.virustotal_limit,
+            subfinder_bin=settings.subfinder_bin,
+            subfinder_timeout=settings.subfinder_timeout,
         )
     except ValueError as exc:
         logger.error("%s", exc)
         return 2
+
+    for name, reason in selection.skipped.items():
+        logger.warning("source %s skipped: %s", name, reason)
+    if not selection.sources and not selection.skipped:
+        logger.error("no usable sources; check ENABLED_SOURCES")
+        return 2
+    if not selection.sources:
+        logger.warning(
+            "every enabled source is skipped; jobs will fail until a "
+            "required setting is provided"
+        )
 
     client = ApiClient(
         settings.api_url,
@@ -160,15 +195,16 @@ def main(argv: list[str] | None = None) -> int:
     logger.info(
         "worker started: api=%s sources=%s once=%s",
         settings.api_url,
-        settings.enabled_sources,
+        [source.name for source in selection.sources],
         args.once,
     )
     run_forever(
         client,
         settings,
-        sources,
+        selection.sources,
         once=args.once,
         should_stop=lambda: stop["flag"],
+        skipped_sources=selection.skipped,
     )
     logger.info("worker stopped")
     return 0

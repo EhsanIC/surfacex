@@ -87,6 +87,39 @@ class TestSubdomainStage:
                 sleep=lambda _: None,
             )
 
+    def test_skipped_sources_are_recorded_in_raw(self):
+        payload = run_stage(
+            "example.com",
+            [FakeSource("crtsh", ["www.example.com"])],
+            timeout=5,
+            delay=0,
+            sleep=lambda _: None,
+            skipped_sources={"chaos": "no api key"},
+        )
+
+        assert payload["subdomains"] == [
+            {"hostname": "www.example.com", "sources": ["crtsh"]}
+        ]
+        assert payload["raw"]["skipped_sources"] == {"chaos": "no api key"}
+        assert payload["raw"]["sources"]["chaos"] == {
+            "status": "skipped",
+            "count": 0,
+            "dropped": 0,
+            "duration_ms": 0,
+            "error": "no api key",
+        }
+
+    def test_everything_skipped_raises_with_reasons(self):
+        with pytest.raises(AllSourcesFailed, match="chaos: no api key"):
+            run_stage(
+                "example.com",
+                [],
+                timeout=5,
+                delay=0,
+                sleep=lambda _: None,
+                skipped_sources={"chaos": "no api key"},
+            )
+
     def test_one_source_with_zero_hosts_still_completes(self):
         payload = run_stage(
             "example.com",

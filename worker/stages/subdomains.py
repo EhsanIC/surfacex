@@ -32,12 +32,21 @@ def run(
     delay: float,
     sleep=time.sleep,
     requested_stages: list[str] | None = None,
+    skipped_sources: dict[str, str] | None = None,
 ) -> dict:
     """Run the subdomain stage and return a ready-to-post results body."""
+    skipped = dict(skipped_sources or {})
     results = run_sources(
         domain, sources, timeout=timeout, delay=delay, sleep=sleep
     )
 
+    if not results:
+        details = "; ".join(
+            f"{name}: {reason}" for name, reason in skipped.items()
+        ) or "no sources configured"
+        raise AllSourcesFailed(
+            f"all sources failed or were skipped: {details}"
+        )
     if not any(result.error is None for result in results):
         details = "; ".join(
             f"{result.name}: {result.error}" for result in results
@@ -45,7 +54,16 @@ def run(
         raise AllSourcesFailed(f"all sources failed: {details}")
 
     cleaned: list[SourceResult] = []
-    sources_summary: dict[str, dict] = {}
+    sources_summary: dict[str, dict] = {
+        name: {
+            "status": "skipped",
+            "count": 0,
+            "dropped": 0,
+            "duration_ms": 0,
+            "error": reason,
+        }
+        for name, reason in skipped.items()
+    }
     for result in results:
         hosts, invalid = clean_hosts(result.hosts, result.name)
         cleaned.append(
@@ -70,6 +88,7 @@ def run(
                 stage for stage in requested if stage not in SUPPORTED_STAGES
             ],
             "sources": sources_summary,
+            "skipped_sources": skipped,
         },
     }
 

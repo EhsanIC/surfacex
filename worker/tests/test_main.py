@@ -86,6 +86,27 @@ class TestRunForever:
         assert client.fails == []
         assert sleeps == []
 
+    def test_skipped_sources_are_passed_to_the_stage(self, monkeypatch):
+        calls = []
+
+        def fake_stage(domain, sources, **kwargs):
+            calls.append(kwargs)
+            return payload()
+
+        monkeypatch.setattr(main, "run_subdomains_stage", fake_stage)
+        client = FakeClient([job()])
+
+        main.run_forever(
+            client,
+            settings(),
+            [],
+            sleep=lambda _: None,
+            once=True,
+            skipped_sources={"chaos": "no api key"},
+        )
+
+        assert calls[0]["skipped_sources"] == {"chaos": "no api key"}
+
     def test_no_job_once_exits(self):
         client = FakeClient([])
         sleeps = []

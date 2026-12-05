@@ -48,19 +48,17 @@ def body(*values):
 
 def make_source(responses, **kwargs):
     session = FakeSession(responses)
-    sleeps = []
     source = CrtshSource(
         base_url="https://crt.sh.test",
-        sleep=sleeps.append,
         session=session,
         **kwargs,
     )
-    return source, session, sleeps
+    return source, session
 
 
 class TestCrtshFetch:
     def test_parses_and_filters_unrelated_sans(self):
-        source, session, _ = make_source(
+        source, _ = make_source(
             [
                 FakeResponse(
                     body(
@@ -84,7 +82,7 @@ class TestCrtshFetch:
         assert result.dropped == 2  # other-site.net and "bad host"
 
     def test_uses_encoded_params_and_streams(self):
-        source, session, _ = make_source([FakeResponse(body("example.com"))])
+        source, session = make_source([FakeResponse(body("example.com"))])
 
         source.fetch("example.com", timeout=7)
 
@@ -93,25 +91,24 @@ class TestCrtshFetch:
         assert kwargs["params"] == {"q": "%.example.com", "output": "json"}
         assert kwargs["timeout"] == 7
         assert kwargs["stream"] is True
+        assert kwargs["headers"]["User-Agent"] == "surfacex-worker/0.1"
 
     def test_retries_once_on_502(self):
-        source, session, sleeps = make_source(
+        source, session = make_source(
             [
                 FakeResponse(b"", status_code=502),
                 FakeResponse(body("www.example.com")),
             ],
             retry_attempts=1,
-            retry_delay=3.0,
         )
 
         result = source.fetch("example.com", timeout=5)
 
         assert result.hosts == ["www.example.com"]
         assert len(session.calls) == 2
-        assert sleeps == [3.0]
 
     def test_gives_up_after_retries(self):
-        source, session, sleeps = make_source(
+        source, session = make_source(
             [
                 FakeResponse(b"", status_code=502),
                 FakeResponse(b"", status_code=504),
@@ -123,10 +120,9 @@ class TestCrtshFetch:
             source.fetch("example.com", timeout=5)
 
         assert len(session.calls) == 2
-        assert len(sleeps) == 1
 
     def test_retries_connection_errors(self):
-        source, session, sleeps = make_source(
+        source, session = make_source(
             [
                 requests.ConnectionError("boom"),
                 FakeResponse(body("www.example.com")),
@@ -138,10 +134,9 @@ class TestCrtshFetch:
 
         assert result.hosts == ["www.example.com"]
         assert len(session.calls) == 2
-        assert len(sleeps) == 1
 
     def test_does_not_retry_client_errors(self):
-        source, session, _ = make_source(
+        source, session = make_source(
             [FakeResponse(b"", status_code=400)]
         )
 
@@ -151,7 +146,7 @@ class TestCrtshFetch:
         assert len(session.calls) == 1
 
     def test_rejects_invalid_json(self):
-        source, session, _ = make_source([FakeResponse(b"<html>oops</html>")])
+        source, session = make_source([FakeResponse(b"<html>oops</html>")])
 
         with pytest.raises(SourceError, match="invalid JSON"):
             source.fetch("example.com", timeout=5)
@@ -159,22 +154,22 @@ class TestCrtshFetch:
         assert len(session.calls) == 1
 
     def test_rejects_non_list_json(self):
-        source, _, _ = make_source([FakeResponse(b'{"oops": true}')])
+        source, _ = make_source([FakeResponse(b'{"oops": true}')])
 
         with pytest.raises(SourceError, match="unexpected JSON"):
             source.fetch("example.com", timeout=5)
 
     def test_aborts_oversized_response(self):
-        source, _, _ = make_source(
+        source, _ = make_source(
             [FakeResponse(b"x" * 100)],
             max_bytes=10,
         )
 
-        with pytest.raises(SourceError, match="exceeded"):
+        with pytest.raises(SourceError, match="larger than"):
             source.fetch("example.com", timeout=5)
 
     def test_rejects_invalid_domain_without_request(self):
-        source, session, _ = make_source([])
+        source, session = make_source([])
 
         with pytest.raises(SourceError, match="invalid domain"):
             source.fetch("not a domain", timeout=5)

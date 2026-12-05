@@ -59,8 +59,19 @@ class Settings:
         self.source_delay = _float("SOURCE_DELAY_SECONDS", 2.0)
         self.source_timeout = _float("SOURCE_TIMEOUT_SECONDS", 60.0)
         self.source_retry_attempts = _int("SOURCE_RETRY_ATTEMPTS", 1)
+        self.source_max_bytes = _int("SOURCE_MAX_BYTES", 10 * 1024 * 1024)
+        self.wayback_max_bytes = _int(
+            "WAYBACK_MAX_BYTES", 20 * 1024 * 1024
+        )
         self.crtsh_base_url = setting("CRTSH_BASE_URL", "https://crt.sh").rstrip("/")
-        self.crtsh_max_bytes = _int("CRTSH_MAX_BYTES", 20 * 1024 * 1024)
+        self.crtsh_max_bytes = _int(
+            "CRTSH_MAX_BYTES", 20 * 1024 * 1024
+        )
+        self.chaos_api_key = setting("CHAOS_API_KEY")
+        self.virustotal_api_key = setting("VIRUSTOTAL_API_KEY")
+        self.virustotal_limit = _int("VIRUSTOTAL_LIMIT", 40)
+        self.subfinder_bin = setting("SUBFINDER_BIN", "subfinder")
+        self.subfinder_timeout = _float("SUBFINDER_TIMEOUT_SECONDS", 90.0)
         self.api_timeout = _float("API_TIMEOUT_SECONDS", 30.0)
         self.retry_attempts = _int("RETRY_ATTEMPTS", 3)
         self.retry_max_seconds = _float("RETRY_MAX_SECONDS", 30.0)
@@ -85,3 +96,13 @@ class Settings:
             sys.exit("RETRY_ATTEMPTS must be at least 1")
         if self.source_retry_attempts < 0:
             sys.exit("SOURCE_RETRY_ATTEMPTS must be 0 or more")
+        if self.source_max_bytes <= 0:
+            sys.exit("SOURCE_MAX_BYTES must be greater than 0")
+        if self.wayback_max_bytes <= 0:
+            sys.exit("WAYBACK_MAX_BYTES must be greater than 0")
+        if self.crtsh_max_bytes <= 0:
+            sys.exit("CRTSH_MAX_BYTES must be greater than 0")
+        if self.virustotal_limit < 1:
+            sys.exit("VIRUSTOTAL_LIMIT must be at least 1")
+        if self.subfinder_timeout <= 0:
+            sys.exit("SUBFINDER_TIMEOUT_SECONDS must be greater than 0")

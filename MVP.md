@@ -65,8 +65,8 @@ Each of these is a separate small step after the MVP works.
 ### Worker endpoints
 
 - [x] Worker token auth (header check, separate from user login)
-- [x] `GET /jobs/next`: return one pending job and mark it `running` (use `FOR UPDATE SKIP LOCKED`)
-- [x] `POST /jobs/{id}/results`:
+- [x] `GET /worker/jobs/next`: return one pending job and mark it `running` (use `FOR UPDATE SKIP LOCKED`)
+- [x] `POST /worker/jobs/{id}/results`:
   - check the job exists and is `running`
   - validate the payload with Pydantic
   - normalize hostnames (lowercase, strip `*.` and trailing dots)
@@ -75,17 +75,17 @@ Each of these is a separate small step after the MVP works.
   - mark the job `done` and store summary counts
   - run the write steps in one transaction
   - return `{ "status": "ok", "found": N, "new": N, "updated": N, "dropped": N }`; the counts always satisfy `found = new + updated + dropped` (`dropped` is out-of-scope only, invalid hostnames are logged and not counted)
-- [x] `POST /jobs/{id}/fail`: mark the job `failed` and store the error message
+- [x] `POST /worker/jobs/{id}/fail`: mark the job `failed` and store the error message
 - [x] Re-queue jobs stuck in `running` for too long
 
 ### Dashboard endpoints
 
-- [ ] `GET /programs`
-- [ ] `POST /programs` (name and scope)
-- [ ] `POST /jobs` (create a scan job)
-- [ ] `GET /jobs` and `GET /jobs/{id}`
-- [ ] `GET /programs/{id}/subdomains` with a "new since last scan" filter
-- [ ] Basic login: a single admin user from an environment variable
+- [x] `GET /programs`
+- [x] `POST /programs` (name and scope)
+- [x] `POST /jobs` (create a scan job)
+- [x] `GET /jobs` and `GET /jobs/{id}`
+- [x] `GET /programs/{id}/subdomains` with a "new since last scan" filter
+- [x] Basic login: a single admin user from an environment variable
 
 ### Configuration
 
@@ -102,12 +102,12 @@ Each of these is a separate small step after the MVP works.
 ## 3. Worker (Python)
 
 - [ ] Read `API_URL` and `WORKER_TOKEN` from environment variables
-- [ ] Main loop: poll `/jobs/next`, sleep when there is nothing, back off on errors
+- [ ] Main loop: poll `/worker/jobs/next`, sleep when there is nothing, back off on errors
 - [ ] Run subfinder and crt.sh, each with a timeout
 - [ ] Light cleaning: lowercase, strip `*.` and trailing dots, dedupe within the run
 - [ ] Tag each result with its source and job ID
 - [ ] Post results with the raw tool output
-- [ ] On failure, post to `/jobs/{id}/fail` with the error
+- [ ] On failure, post to `/worker/jobs/{id}/fail` with the error
 - [ ] Retry with backoff on network errors so results are not lost
 
 ---
@@ -136,7 +136,7 @@ Each of these is a separate small step after the MVP works.
 ## Build order
 
 1. Schema and `seed.py`
-2. `GET /jobs/next` and `POST /jobs/{id}/results`, tested with curl
+2. `GET /worker/jobs/next` and `POST /worker/jobs/{id}/results`, tested with curl
 3. Worker, until the first milestone works
 4. Read endpoints and `POST /jobs`
 5. Dashboard pages
@@ -199,11 +199,9 @@ surfacex/
 
     routers/
       __init__.py
-      worker.py               # /jobs/next, /jobs/{id}/results, /jobs/{id}/fail
-      auth.py                 # POST /login (admin)                                            (later)
-      programs.py             # GET/POST /programs                                             (later)
-      jobs.py                 # POST /jobs, GET /jobs, GET /jobs/{id}                          (later)
-      subdomains.py           # GET /programs/{id}/subdomains                                  (later)
+      worker.py               # /worker/jobs/next, /worker/jobs/{id}/results, /worker/jobs/{id}/fail
+      auth.py                 # POST /auth/login
+      dashboard.py            # programs, jobs, subdomains (admin session)
 
     services/
       __init__.py
@@ -279,8 +277,23 @@ surfacex/
 ## What stays where
   File	Contains
   main.py	Create app, add middleware, include_router lines, /health
-  routers/worker.py	/jobs/next, /jobs/{id}/results, /jobs/{id}/fail
+  routers/worker.py	/worker/jobs/next, /worker/jobs/{id}/results, /worker/jobs/{id}/fail
   services/hostnames.py	Cleaning and scope functions
   schemas.py	SubdomainIn, ResultsIn, FailIn
 
 ## "find all the implicit state machines in my app."
+
+## few improvements
+A few improvements, in order of value:
+
+Make auth default-deny at the router level. Attach the dependency to the router so a new route can't forget it:
+python
+admin_router = APIRouter(dependencies=[Depends(require_admin)])
+worker_router = APIRouter(prefix="/worker", dependencies=[Depends(require_worker)])
+
+Moving the worker routes under /worker/... also makes the split obvious from the URL.
+
+Compare secrets in constant time. Use secrets.compare_digest for both the worker token and the admin password, not ==.
+Check cookie settings and where the dashboard calls the API. Set HttpOnly, Secure and SameSite=Lax. If the Next.js dashboard and the API are on different domains, cross-site cookies get awkward and CSRF becomes a real risk. The easiest fix is to proxy API calls through Next.js (rewrites or route handlers) so the browser only ever talks to one origin.
+Rate-limit /auth/login. Even a simple in-memory counter per IP is enough for the MVP.
+Check job state in the worker routes. results and fail should only work on a job that is currently running, so a replayed or buggy worker call can't overwrite finished data. This is integrity rather than auth, but it matters for the worker.

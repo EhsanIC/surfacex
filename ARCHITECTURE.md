@@ -61,8 +61,8 @@ SurfaceX runs five stages, and each one that touches the target is limited by de
 
 ## API contract (first version)
 
-- `GET /jobs/next` returns a pending job (domain, enabled stages, and limits such as ports and rate) and marks it `running`.
-- `POST /jobs/{id}/results` receives results for the stages that ran (subdomains, DNS, HTTP, ports, findings) plus raw output, then marks the job `done`.
+- `GET /worker/jobs/next` returns a pending job (domain, enabled stages, and limits such as ports and rate) and marks it `running`.
+- `POST /worker/jobs/{id}/results` receives results for the stages that ran (subdomains, DNS, HTTP, ports, findings) plus raw output, then marks the job `done`.
 - Authentication uses a long random worker token sent in a header. Keep it separate from user logins so it can be revoked on its own.
 
 ## Who cleans what

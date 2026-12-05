@@ -1,0 +1,90 @@
+import Link from "next/link"
+
+import { buttonVariants } from "@/components/atoms/button"
+import { Skeleton } from "@/components/atoms/skeleton"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/atoms/table"
+import { EmptyState } from "@/components/molecules/empty-state"
+import { TagList } from "@/components/molecules/tag-list"
+import { formatDate } from "@/lib/format"
+import type { Program } from "@/lib/types"
+
+type ProgramsTableProps = {
+  programs: Program[]
+  loading: boolean
+}
+
+export function ProgramsTable({ programs, loading }: ProgramsTableProps) {
+  if (loading) {
+    return (
+      <div className="space-y-2">
+        <Skeleton className="h-8 w-full" />
+        <Skeleton className="h-12 w-full" />
+        <Skeleton className="h-12 w-full" />
+      </div>
+    )
+  }
+
+  if (programs.length === 0) {
+    return (
+      <EmptyState
+        title="No programs yet"
+        description="Create a program with at least one in-scope domain, then queue a subdomain scan."
+      />
+    )
+  }
+
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Program</TableHead>
+          <TableHead>Scope</TableHead>
+          <TableHead>Stages</TableHead>
+          <TableHead>Created</TableHead>
+          <TableHead className="text-right">Results</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {programs.map((program) => (
+          <TableRow key={program.id}>
+            <TableCell>
+              <Link
+                href={`/programs/${program.id}`}
+                className="font-medium hover:underline"
+              >
+                {program.name}
+              </Link>
+              <div className="text-xs text-muted-foreground">
+                #{program.id}
+              </div>
+            </TableCell>
+            <TableCell>
+              <TagList values={program.scope} limit={3} />
+            </TableCell>
+            <TableCell>
+              <TagList values={program.enabled_stages} limit={2} />
+            </TableCell>
+            <TableCell className="whitespace-nowrap text-muted-foreground">
+              {formatDate(program.created_at)}
+            </TableCell>
+            <TableCell className="text-right">
+              <Link
+                href={`/programs/${program.id}`}
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
+                Open
+              </Link>
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  )
+}

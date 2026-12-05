@@ -39,28 +39,30 @@ JOB_KEYS = [
     "created_at",
 ]
 
-# "New since last scan": first_seen at or after the latest completed scan.
-# first_seen and finished_at are both now() in the same transaction, so >=
-# keeps the rows from the most recent scan.
-SUBDOMAIN_SQL = """
-    SELECT id, hostname, sources, first_seen, last_seen, is_new
-    FROM (
-        SELECT s.id, s.hostname, s.sources, s.first_seen, s.last_seen,
-               s.first_seen >= COALESCE(
-                   (SELECT MAX(finished_at) FROM jobs
-                    WHERE program_id = %s AND status = 'done'),
-                   '-infinity'::timestamptz
-               ) AS is_new
-        FROM subdomains s
-        WHERE s.program_id = %s
-    ) t
-    WHERE (NOT %s) OR is_new
-    ORDER BY first_seen DESC, id DESC
-"""
-SUBDOMAIN_KEYS = ["id", "hostname", "sources", "first_seen", "last_seen", "is_new"]
-
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
+
+# "New since last scan" compares the job that first found the hostname with
+# the latest completed job for that domain, instead of comparing timestamps.
+# That keeps the answer stable even if results and "done" land in separate
+# transactions, and a scan of one scope domain does not reset another's.
+SUBDOMAIN_SQL = """
+    WITH latest AS (
+        SELECT DISTINCT ON (domain) id
+        FROM jobs
+        WHERE program_id = %s AND status = 'done'
+        ORDER BY domain, finished_at DESC NULLS LAST, id DESC
+    )
+    SELECT s.id, s.hostname, s.sources, s.first_seen, s.last_seen,
+           COALESCE(s.first_seen_job_id IN (SELECT id FROM latest), false)
+               AS is_new
+    FROM subdomains s
+    WHERE s.program_id = %s
+      AND (NOT %s OR s.first_seen_job_id IN (SELECT id FROM latest))
+    ORDER BY s.first_seen DESC, s.id DESC
+    LIMIT %s OFFSET %s
+"""
+SUBDOMAIN_KEYS = ["id", "hostname", "sources", "first_seen", "last_seen", "is_new"]
 
 
 def _program(row: tuple) -> dict:
@@ -206,14 +208,18 @@ def list_subdomains(
     program_id: int,
     new: bool = Query(
         default=False,
-        description="Only hostnames first seen in the latest completed scan",
+        description=(
+            "Only hostnames first seen by the latest completed scan of their domain"
+        ),
     ),
+    limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    offset: int = Query(default=0, ge=0),
 ) -> list[dict]:
     with psycopg.connect(database_url()) as conn, conn.cursor() as cur:
         cur.execute("SELECT 1 FROM programs WHERE id = %s", (program_id,))
         if cur.fetchone() is None:
             raise HTTPException(status_code=404, detail="program not found")
 
-        cur.execute(SUBDOMAIN_SQL, (program_id, program_id, new))
+        cur.execute(SUBDOMAIN_SQL, (program_id, program_id, new, limit, offset))
         rows = cur.fetchall()
     return [dict(zip(SUBDOMAIN_KEYS, row)) for row in rows]

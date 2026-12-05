@@ -133,6 +133,12 @@ def test_results_mixed_payload(client, auth, db) -> None:
     assert raw["tool"] == "subfinder"
     assert raw["job_id"] == job_id
 
+    provenance = db.execute(
+        "SELECT DISTINCT first_seen_job_id FROM subdomains WHERE program_id = %s",
+        (program_id,),
+    ).fetchall()
+    assert provenance == [(job_id,)]
+
 
 def test_results_rejects_job_that_is_still_pending(client, auth, db) -> None:
     program_id = make_program(db)
@@ -215,6 +221,13 @@ def test_second_scan_reports_only_updates(client, auth, db) -> None:
     ).fetchone()
     assert after[0] == before[0]  # first_seen is preserved
     assert after[1] >= before[1]  # last_seen moves forward
+
+    provenance = db.execute(
+        "SELECT first_seen_job_id FROM subdomains "
+        "WHERE program_id = %s AND hostname = %s",
+        (program_id, "www.example.com"),
+    ).fetchone()[0]
+    assert provenance == first_job  # the later scan does not take ownership
 
 
 def test_fail_job_stores_error(client, auth, db) -> None:

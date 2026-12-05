@@ -109,8 +109,9 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
                 raw["job_id"] = job_id
                 cur.execute(
                     """
-                    INSERT INTO subdomains (program_id, hostname, sources, raw)
-                    VALUES (%s, %s, %s, %s)
+                    INSERT INTO subdomains
+                        (program_id, hostname, sources, first_seen_job_id, raw)
+                    VALUES (%s, %s, %s, %s, %s)
                     ON CONFLICT (program_id, hostname) DO UPDATE SET
                         sources = (
                             SELECT array_agg(DISTINCT s)
@@ -120,7 +121,7 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
                         raw = EXCLUDED.raw
                     RETURNING (xmax = 0) AS inserted
                     """,
-                    (program_id, host, sorted(sources), Json(raw)),
+                    (program_id, host, sorted(sources), job_id, Json(raw)),
                 )
                 if cur.fetchone()[0]:
                     inserted_new += 1

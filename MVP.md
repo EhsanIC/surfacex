@@ -103,7 +103,10 @@ Each of these is a separate small step after the MVP works.
 
 - [x] Read `API_URL` and `WORKER_TOKEN` from environment variables
 - [x] Main loop: poll `/worker/jobs/next`, sleep when there is nothing, back off on errors
-- [x] Run crt.sh with a timeout (subfinder deferred; sources are pluggable)
+- [x] Run crt.sh with a timeout and a shared sequential source framework
+- [x] Add keyless sources: subdomain.center, Anubis, HackerTarget, Cert Spotter, Wayback
+- [x] Add optional Chaos/VirusTotal modules, skipped cleanly without keys
+- [x] Add optional subfinder module with a hard timeout and missing-binary error
 - [x] Light cleaning: lowercase, strip `*.` and trailing dots, dedupe within the run
 - [x] Tag each result with its source (the API attaches the job ID)
 - [x] Post results with the raw per-source run details
@@ -235,6 +238,15 @@ surfacex/
       __init__.py             # registry: one entry per source
       base.py                 # Source protocol + FetchResult
       runner.py               # sequential queue with a delay
+      http.py                 # shared retry, timeout, User-Agent, byte cap
+      subdomaincenter.py      # keyless HTTP source
+      anubis.py               # keyless HTTP source
+      hackertarget.py         # keyless HTTP source
+      certspotter.py          # keyless HTTP source
+      wayback.py              # keyless HTTP source
+      chaos.py                # optional, CHAOS_API_KEY
+      virustotal.py           # optional, VIRUSTOTAL_API_KEY
+      subfinder.py            # optional local binary
       crtsh.py                # HTTP query with timeout and SAN filtering
     requirements.txt
     requirements-dev.txt

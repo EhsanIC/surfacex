@@ -36,7 +36,7 @@ SurfaceX runs five stages, and each one that touches the target is limited by de
 
 | Stage | What it does | Touches the target | Default limits |
 | --- | --- | --- | --- |
-| Subdomains | subfinder, crt.sh | No, third-party sources only | On by default |
+| Subdomains | subdomain.center, Anubis, HackerTarget, Cert Spotter, Wayback, subfinder, crt.sh (optional Chaos/VirusTotal) | No, third-party sources only | On by default; sources configured per worker |
 | DNS | Resolve names and read records | DNS servers only | On by default, low query rate |
 | HTTP probing | Status, title, technology | Yes | One or two requests per host, low rate, short timeout |
 | Ports | TCP connect check | Yes | Ports 80 and 443 only; extra ports must be allowlisted per program |
@@ -77,18 +77,29 @@ worker/
   client.py        # /worker/jobs calls with retries and backoff
   cleaning.py      # normalize, dedupe, merge sources per host
   sources/
-    base.py        # Source protocol, FetchResult, SourceResult
-    runner.py      # sequential queue with a delay between sources
-    crtsh.py       # first source (v1)
-    __init__.py    # registry: adding a source is one file + one entry
+    base.py             # Source protocol, FetchResult, SourceResult
+    http.py             # shared retry, timeout, User-Agent, byte cap
+    runner.py           # sequential queue with a delay between sources
+    subdomaincenter.py  # keyless HTTP source
+    anubis.py           # keyless HTTP source
+    hackertarget.py     # keyless HTTP source
+    certspotter.py      # keyless HTTP source
+    wayback.py          # keyless HTTP source
+    chaos.py            # optional, CHAOS_API_KEY
+    virustotal.py       # optional, VIRUSTOTAL_API_KEY
+    subfinder.py        # optional local binary
+    crtsh.py            # keyless HTTP source, runs last
+    __init__.py         # registry: adding a source is one file + one entry
   stages/
     subdomains.py  # run sources, merge, build the results payload
 ```
 
 A source only fetches. The stage merges. The client posts to
-`POST /worker/jobs/{id}/results`, which is the worker's "save" step. Subfinder,
-chaos, and wayback can be added later without changing the stage or the API
-contract. Sources run sequentially with `SOURCE_DELAY_SECONDS` between them.
+`POST /worker/jobs/{id}/results`, which is the worker's "save" step. Adding a
+new source does not change the stage or the API contract. Sources run
+sequentially with `SOURCE_DELAY_SECONDS` between them. Missing optional keys
+(or a missing subfinder binary used as a source) skip that source and are
+recorded in `raw`; a job fails only when every source fails or is skipped.
 
 The results payload sends one entry per host with a `sources` array. On
 conflict the API unions the incoming sources into the stored array, so a later
@@ -116,7 +127,7 @@ Develop and test locally first, commit and push to GitHub from the start, then d
 
 1. Database schema.
 2. API with auth and the two worker endpoints.
-3. Worker (crt.sh first, with timeouts, retry with backoff, and sleep between polls; subfinder is deferred).
+3. Worker (crt.sh first, then the keyless source modules and optional subfinder, with timeouts, retry with backoff, and sleep between polls).
 4. Dashboard: programs, scan jobs, results, and a "new since last scan" view.
 5. Later stages, one at a time: DNS, HTTP probing, limited port checks, then opt-in vulnerability checks. Scraping and scheduling come after that.
 
@@ -125,9 +136,9 @@ Develop and test locally first, commit and push to GitHub from the start, then d
 ## Current status
 
 - API is built: admin session auth, worker token auth, programs/jobs/subdomains, and stuck-job recovery.
-- Worker is built: poll loop, crt.sh source, sequential source runner, multi-source results, and unit tests.
+- Worker is built: poll loop, shared HTTP source helper, five keyless HTTP sources, optional Chaos/VirusTotal, an optional subfinder module, crt.sh, sequential source runner, multi-source results, and unit tests.
 - Dashboard is next: programs, scan jobs, results, and the "new since last scan" view.
-- Subfinder and the remaining stages are deferred; the source registry is ready for them.
+- DNS, HTTP probing, ports, and vulnerabilities remain deferred. `crtsh_pg`, `--drain`, and Task Scheduler setup are separate later milestones.
 
 ## Safety and scope
 

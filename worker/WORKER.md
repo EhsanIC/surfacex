@@ -1,6 +1,6 @@
 # SurfaceX Worker — Build Guide
 
-Status: implemented (crt.sh only; more sources plug into the same registry).
+Status: implemented (nine source modules; the code default is still `crtsh`).
 Reference code: `worker/reference/Guard/` (gitignored, read-only, do not copy secrets).
 
 Revision: incorporates the pre-build review: source-level suffix filtering,
@@ -9,8 +9,9 @@ multi-source result payload, partial stage support, defined API responses,
 SIGTERM, and test sleep injection.
 
 Implementation: worker milestones landed after the API change in
-`b025cb9`; see git history for the scaffold, source framework, stage/loop, and
-docs commits. Tests live in `worker/tests/` and run without network access.
+`b025cb9`; see git history for the scaffold, source framework, stage/loop,
+source modules, and docs commits. Tests live in `worker/tests/` and run without
+network access, real binaries, or API keys.
 
 ## 1. Goal
 
@@ -18,8 +19,9 @@ Build a small Python worker that polls the SurfaceX API for scan jobs, runs
 subdomain sources, and posts the results back. The worker never touches
 Postgres, never runs a web server, and never trusts its own scope check.
 
-The source layer is the important part: adding subfinder, chaos, or wayback
-later must be one new file plus one registry entry.
+The source layer is the important part: adding a source is one new file plus
+one registry entry. Keyless HTTP sources, optional keyed sources, and the local
+subfinder binary all use the same interface.
 
 ## 2. Non-negotiables
 
@@ -61,16 +63,35 @@ worker/
   client.py              # API client with retry/backoff
   cleaning.py            # hostname cleaning, source merging, in_domain()
   sources/
-    __init__.py          # registry + enabled_sources()
-    base.py              # Source protocol + SourceResult + SourceError
+    __init__.py          # registry + build_sources()/enabled_sources()
+    base.py              # Source protocol + FetchResult + SourceError
+    http.py              # shared User-Agent, retry, timeout, byte-cap helper
     runner.py            # sequential queue with delay/timeout
-    crtsh.py             # the only v1 source
+    subdomaincenter.py
+    anubis.py
+    hackertarget.py
+    certspotter.py
+    wayback.py
+    chaos.py             # optional, needs CHAOS_API_KEY
+    virustotal.py        # optional, needs VIRUSTOTAL_API_KEY
+    subfinder.py         # optional local binary
+    crtsh.py
   stages/
     __init__.py          # SUPPORTED_STAGES
     subdomains.py        # run sources, merge, build the payload
   tests/
     test_cleaning.py
+    test_http.py
     test_crtsh.py
+    test_subdomaincenter.py
+    test_anubis.py
+    test_hackertarget.py
+    test_certspotter.py
+    test_wayback.py
+    test_chaos.py
+    test_virustotal.py
+    test_subfinder.py
+    test_sources_registry.py
     test_runner.py
     test_subdomains_stage.py
     test_client.py
@@ -90,11 +111,14 @@ worker/
 5. If no requested stage is supported -> `POST /worker/jobs/{id}/fail`.
 6. Run the supported stages (v1: `subdomains`). Unsupported requested stages
    are listed under `raw.unsupported_stages`; the job still completes.
-7. Sources run one at a time, with `SOURCE_DELAY_SECONDS` between them and
-   `SOURCE_TIMEOUT_SECONDS` per attempt.
-8. Clean and merge results.
+7. Sources run one at a time, with `SOURCE_DELAY_SECONDS` between them.
+   `SOURCE_TIMEOUT_SECONDS` is the timeout passed by the runner; each HTTP
+   source caps it (for example 15s for light APIs, 30s for Wayback) and
+   enforces a byte cap. Subfinder uses its own hard subprocess timeout.
+8. Clean and merge results. Optional sources whose keys are missing are
+   recorded as `skipped` with a reason, not treated as crashes.
 9. `POST /worker/jobs/{id}/results`.
-10. If every source failed -> `POST /worker/jobs/{id}/fail`.
+10. If every source failed or was skipped -> `POST /worker/jobs/{id}/fail`.
 11. Unexpected failure -> `POST /worker/jobs/{id}/fail`.
 12. If `/fail` itself fails (for example `404`, job already requeued), log it
     and continue. The API's stuck-job recovery will handle the job.
@@ -148,15 +172,26 @@ Results body. One entry per hostname, with all sources that found it:
         "dropped": 3,
         "duration_ms": 950,
         "error": null
+      },
+      "chaos": {
+        "status": "skipped",
+        "count": 0,
+        "dropped": 0,
+        "duration_ms": 0,
+        "error": "no api key"
       }
-    }
+    },
+    "skipped_sources": {"chaos": "no api key"}
   }
 }
 ```
 
 `count` is the number of hosts kept for that source; `dropped` is the number
 of provider results removed by the source's own noise filter. A failed source
-uses `status: "error"`, `count: 0`, and the error text.
+uses `status: "error"`, `count: 0`, and the error text. A source that is
+enabled but not usable (for example a missing API key, or subfinder not being
+installed) is skipped with a warning and recorded under `raw.skipped_sources`;
+it does not stop the other sources.
 
 `/results` 200 response:
 
@@ -178,26 +213,18 @@ uses `status: "error"`, `count: 0`, and the error text.
 
 The API truncates stored errors to 2000 characters.
 
-### 6.1 API changes required for this payload
+### 6.1 API prerequisite (shipped)
 
-The worker sends `sources: list[str]`; the current API accepts `source: str`.
-Before the worker posts results, make this small API change:
+The worker sends `sources: list[str]`. The API change landed in `b025cb9`:
 
-- `api/schemas/worker.py`: replace `SubdomainIn.source` with
-  `sources: list[str] = Field(default_factory=lambda: ["unknown"])`.
-- `api/routers/worker.py`: when grouping the payload, merge every source:
-  `by_host.setdefault(host, set()).update(clean_source(s) for s in item.sources)`.
-- Batch the upsert in one `INSERT ... SELECT` over `jsonb_to_recordset`; do not
-  loop one INSERT per host. A large domain can return thousands of names.
-- On conflict, union the stored array with the incoming one
-  (`subdomains.sources || EXCLUDED.sources`, de-duplicated). A later scan from
-  a different source must not replace the earlier sources.
-- Update `api/tests/test_worker.py` payloads to use `sources` arrays, and add
-  tests for the source union and a large batch.
-- No migration: `subdomains.sources` is already `TEXT[]`.
-
-This is the only API contract change needed for v1. It should ship before or
-with the worker's results code.
+- `api/schemas/worker.py`: `SubdomainIn.sources` is a list.
+- `api/routers/worker.py`: every source in the payload is merged per host.
+- The upsert is one batched `INSERT ... SELECT` over `jsonb_to_recordset`, not
+  one INSERT per host.
+- On conflict, the stored array is unioned with the incoming one, so a later
+  scan from a different source never replaces the earlier sources.
+- `api/tests/test_worker.py` covers source unions and large batches.
+- No migration was needed: `subdomains.sources` is already `TEXT[]`.
 
 ### 6.2 Follow-ups (not v1)
 
@@ -217,6 +244,10 @@ from typing import Protocol
 
 class SourceError(Exception):
     """A source could not produce results (HTTP, timeout, parse, size)."""
+
+
+class SourceNotConfigured(Exception):
+    """An optional source is enabled but a required setting is missing."""
 
 
 @dataclass
@@ -243,27 +274,46 @@ class SourceResult:
 
 ```python
 # sources/__init__.py
-from .crtsh import CrtshSource
+from dataclasses import dataclass, field
+
+from .base import SourceNotConfigured
 
 
-def _crtsh(options: dict) -> CrtshSource:
-    return CrtshSource(
-        base_url=options.get("crtsh_base_url", "https://crt.sh"),
-        max_bytes=options.get("crtsh_max_bytes", 20 * 1024 * 1024),
-        retry_attempts=options.get("source_retry_attempts", 1),
-        sleep=options.get("sleep", time.sleep),
-    )
+@dataclass
+class SourceSelection:
+    sources: list = field(default_factory=list)
+    skipped: dict[str, str] = field(default_factory=dict)
 
 
-SOURCES = {"crtsh": _crtsh}  # factory: name -> source instance
+SOURCES = {
+    "subdomaincenter": _subdomaincenter,
+    "anubis": _anubis,
+    "hackertarget": _hackertarget,
+    "certspotter": _certspotter,
+    "wayback": _wayback,
+    "chaos": _chaos,            # raises SourceNotConfigured without a key
+    "virustotal": _virustotal,  # raises SourceNotConfigured without a key
+    "subfinder": _subfinder,
+    "crtsh": _crtsh,
+}
 
 
-def enabled_sources(names: list[str], **options) -> list:
+def build_sources(names: list[str], **options) -> SourceSelection:
     missing = [name for name in names if name not in SOURCES]
     if missing:
         raise ValueError(f"unknown source(s): {', '.join(missing)}")
-    return [SOURCES[name](options) for name in names]
+
+    selection = SourceSelection()
+    for name in names:
+        try:
+            selection.sources.append(SOURCES[name](options))
+        except SourceNotConfigured as exc:
+            selection.skipped[name] = str(exc)
+    return selection
 ```
+
+Unknown names are fatal. A missing optional key is not fatal: the source is
+skipped and the reason is recorded in `raw.skipped_sources`.
 
 ```python
 # sources/runner.py
@@ -308,41 +358,106 @@ Keep the runner sequential for v1. If parallel execution is needed later,
 replace the loop with a small pool plus a semaphore; the source interface stays
 the same.
 
-## 8. crt.sh source
+## 8. Source catalogue
 
-- Base URL from `CRTSH_BASE_URL` (default `https://crt.sh`), so tests and the
-  failure smoke run can point it elsewhere.
-- Request with encoded params, never string formatting:
+Run order is the order in `ENABLED_SOURCES`. Keep light HTTP sources first,
+subfinder next, and crt.sh last. The code default remains `crtsh`; the full
+keyless list belongs in `.env` only after its tests pass and one manual run
+succeeds.
+
+| Registry name | Endpoint / method | Auth | Response |
+| --- | --- | --- | --- |
+| `subdomaincenter` | `GET https://api.subdomain.center/?domain=...` | none | JSON array of strings |
+| `anubis` | `GET https://anubisdb.com/anubis/subdomains/<domain>` | none | JSON array of strings |
+| `hackertarget` | `GET https://api.hackertarget.com/hostsearch/?q=...` | none | text `host,ip` |
+| `certspotter` | `GET https://api.certspotter.com/v1/issuances?...` | none | JSON `dns_names`, first page |
+| `wayback` | `GET https://web.archive.org/cdx/search/cdx?...` | none | one URL per line |
+| `chaos` | `GET https://dns.projectdiscovery.io/dns/<domain>/subdomains` | `CHAOS_API_KEY` | JSON `subdomains` (relative labels) |
+| `virustotal` | `GET https://www.virustotal.com/api/v3/domains/<domain>/subdomains` | `VIRUSTOTAL_API_KEY` | JSON `data[].id`, first page |
+| `subfinder` | local executable | none | one host per line on stdout |
+| `crtsh` | `GET https://crt.sh/?q=%.<domain>&output=json` | none | JSON |
+
+### 8.1 Shared HTTP helper
+
+`sources/http.py` owns the politeness rules:
+
+- one `User-Agent: surfacex-worker/0.1`;
+- encoded `params=`, never query string formatting;
+- streaming body with a byte cap (`SOURCE_MAX_BYTES`, or a source override);
+- at most one retry, only on timeout, connection error, `429`, or `5xx`;
+- `SourceError` for HTTP, connection, and size failures.
+
+Sources keep parsing in a pure `parse(payload)` function, then call
+`cleaning.filter_hosts(...)` to lowercase, strip wildcards and trailing dots,
+dedupe, sort, and drop unrelated names. That filter is noise reduction only;
+the API still enforces program scope.
+
+### 8.2 Keyless HTTP sources
+
+- **subdomaincenter / anubis** — JSON arrays. Any other shape is an error.
+- **hackertarget** — split each line at the first comma. A body starting with
+  `error`, containing `API count exceeded`, or containing HTML is a source
+  error, because quota failures arrive with HTTP 200.
+- **certspotter** — flatten every `dns_names` entry. Wildcards are stripped by
+  the shared filter. Only the first page is read.
+- **wayback** — one archived URL per line; use `urlsplit(line).hostname` so
+  ports and `user@` are removed. This source gets a larger 20 MiB cap.
+
+### 8.3 Optional keyed sources
+
+`chaos` sends `Authorization: <CHAOS_API_KEY>` and joins relative labels with
+the requested domain. `virustotal` sends `x-apikey: <VIRUSTOTAL_API_KEY>` and
+reads only the first page (`VIRUSTOTAL_LIMIT`, default 40). Both:
+
+- raise `SourceNotConfigured("no api key")` when the key is missing;
+- are then skipped with a warning and recorded in `raw.skipped_sources`;
+- must never log the key or include it in an error message.
+
+A job fails only when every source fails or is skipped.
+
+### 8.4 Subfinder
+
+Subfinder is optional and is never enabled by default. Use an argument list,
+never a shell string:
 
 ```python
-response = session.get(
-    base_url.rstrip("/") + "/",
-    params={"q": f"%.{domain}", "output": "json"},
-    timeout=timeout,
-    stream=True,
-    headers={"User-Agent": "surfacex-worker/0.1"},
+args = [
+    settings.subfinder_bin, "-d", domain, "-all", "-silent",
+    "-t", "10", "-timeout", "15", "-max-time", "1", "-rl", "8",
+]
+proc = subprocess.run(
+    args, capture_output=True, text=True,
+    timeout=settings.subfinder_timeout,
 )
 ```
 
-- `raise_for_status()` before reading the body.
-- Read with `iter_content`, aborting once `CRTSH_MAX_BYTES` is exceeded.
-  crt.sh can return tens of MB for large domains.
-- Parse each entry's `name_value`, split on newlines, then run the normal
-  cleaning rules.
-- **Noise filter inside the source:** keep only `host == domain` or
-  `host.endswith("." + domain)`. crt.sh certificates list every SAN, including
-  unrelated domains. Count removed hosts as `dropped`.
-- Retry once (`SOURCE_RETRY_ATTEMPTS`, default 1 extra attempt) on connection
-  errors, timeouts, `429`, and `5xx`, with a short delay. crt.sh returns
-  `502`/`504` often; with only one source, one blip should not fail the job.
-- Raise `SourceError` with a clear message on HTTP failure, timeout, non-JSON
-  output, or size cap. The runner records it and the other sources still run.
+- Validate the domain with `cleaning.normalize_hostname` first, so a value such
+  as `-evil.com` can never be read as a flag.
+- Hard timeout: `SUBFINDER_TIMEOUT_SECONDS` (default 90). `-max-time` is in
+  minutes and must stay below the hard limit.
+- Read stdout only. Non-zero exit is an error with the last 200 characters of
+  stderr. A missing binary raises a clean "not installed or not on PATH" error.
+- Tests inject a fake runner; no test needs a real binary.
+- Pinned Windows release: **subfinder v2.17.0** (`subfinder_2.17.0_windows_amd64.zip`).
+  Verify the release checksum, extract `subfinder.exe`, then set
+  `SUBFINDER_BIN` or add the folder to `PATH`.
+
+### 8.5 crt.sh
+
+- Base URL from `CRTSH_BASE_URL` (default `https://crt.sh`), so tests and the
+  failure smoke run can point it elsewhere.
+- Request encoded params: `{"q": f"%.{domain}", "output": "json"}`.
+- Abort once `CRTSH_MAX_BYTES` is exceeded (default 20 MiB). crt.sh can return
+  tens of MB for large domains.
+- Parse each entry's `name_value`, split on newlines, then use the shared
+  suffix filter. Certificates routinely list unrelated SANs.
+- Retry through the shared helper on connection errors, timeouts, `429`, and
+  `5xx`. crt.sh returns `502`/`504` often.
 - No API key required.
 
 `requests` `timeout=` is a per-socket-operation timeout, not a wall-clock
-limit. That is acceptable for crt.sh in v1. Future subprocess sources need a
-hard wall-clock timeout (for example `subprocess.run(timeout=...)` or a
-`concurrent.futures` wrapper).
+limit. That is acceptable for HTTP sources in v1. The subprocess source uses a
+hard `subprocess.run(timeout=...)` instead.
 
 ## 9. Cleaning
 
@@ -376,8 +491,8 @@ Define "valid hostname" explicitly:
 1. Call `run_sources(..., sleep=sleep)`.
 2. Treat a source with `error is None` as successful, including one that
    legitimately returned zero hosts.
-3. If no source succeeded, raise `AllSourcesFailed`; `main.py` turns it into
-   `/fail`.
+3. If no source ran successfully (every source failed or was skipped), raise
+   `AllSourcesFailed`; `main.py` turns it into `/fail`.
 4. Merge hosts and source tags; send `sources` arrays in the payload.
 5. Return `stages_ran=["subdomains"]`, the subdomain list, and the `raw`
    summary (including `unsupported_stages` when the job asked for more).
@@ -414,11 +529,18 @@ python main.py --once   # claim at most one job, then exit (manual testing)
 | --- | --- | --- |
 | `API_URL` | required | API base URL; HTTPS unless localhost |
 | `WORKER_TOKEN` | required | Same value as `api/.env`; never logged |
-| `ENABLED_SOURCES` | `crtsh` | Comma-separated source names |
+| `ENABLED_SOURCES` | `crtsh` | Comma-separated source names; run order |
 | `POLL_INTERVAL_SECONDS` | `5` | Idle sleep |
 | `SOURCE_DELAY_SECONDS` | `2` | Gap between sources |
-| `SOURCE_TIMEOUT_SECONDS` | `60` | Per-source attempt timeout |
-| `SOURCE_RETRY_ATTEMPTS` | `1` | Extra attempts inside a source |
+| `SOURCE_TIMEOUT_SECONDS` | `60` | Default timeout passed to each source |
+| `SOURCE_RETRY_ATTEMPTS` | `1` | Extra HTTP attempts inside a source |
+| `SOURCE_MAX_BYTES` | `10485760` | Default response cap (10 MiB) |
+| `WAYBACK_MAX_BYTES` | `20971520` | Wayback response cap (20 MiB) |
+| `CHAOS_API_KEY` | empty | Optional; missing key skips chaos |
+| `VIRUSTOTAL_API_KEY` | empty | Optional; missing key skips VirusTotal |
+| `VIRUSTOTAL_LIMIT` | `40` | First-page size |
+| `SUBFINDER_BIN` | `subfinder` | Name or full path to the executable |
+| `SUBFINDER_TIMEOUT_SECONDS` | `90` | Hard subprocess timeout |
 | `CRTSH_BASE_URL` | `https://crt.sh` | Override for tests/failure drills |
 | `CRTSH_MAX_BYTES` | `20971520` | Abort larger crt.sh responses (20 MiB) |
 | `API_TIMEOUT_SECONDS` | `30` | API request timeout |
@@ -436,9 +558,11 @@ The API's `STUCK_JOB_TIMEOUT_SECONDS` must exceed the worst-case job time:
 sources x (timeout x (1 + source retries) + delay) + API calls + margin
 ```
 
-For v1, crt.sh is 60 seconds with one retry, so the worst case is about
-`2 x 60s + delays + API calls = 122s`, well below the API default of 1800
-seconds. Keep the formula when adding slower sources.
+The full keyless list is about `15s x 4 + 30s + 60s` for one attempt of the
+HTTP sources, doubled by `SOURCE_RETRY_ATTEMPTS=1`, plus 90s for subfinder and
+six 2s delays: roughly **402s** worst case. With the two keyed sources enabled
+as well it is still under **500s**, well below the API default of 1800 seconds.
+Keep the formula when adding slower sources.
 
 ## 13. Errors, retries, recovery
 
@@ -461,20 +585,30 @@ seconds. Keep the formula when adding slower sources.
 - `test_cleaning.py` — normalization, wildcards, trailing dots, label length,
   253-character limit, underscores, hyphen edges, punycode vs Unicode,
   `in_domain`, source merging and ordering.
+- `test_http.py` — User-Agent, params, extra auth headers, one retry on
+  timeout/`429`/`5xx`, no retry on `4xx`, byte cap, and response closing.
 - `test_crtsh.py` — saved JSON fixture, unrelated SANs filtered, wildcard
   entries, duplicate names, malformed JSON, size cap, one retry on `502`,
   params encoding.
+- `test_subdomaincenter.py`, `test_anubis.py`, `test_hackertarget.py`,
+  `test_certspotter.py`, `test_wayback.py`, `test_chaos.py`,
+  `test_virustotal.py` — pure parsers, provider error text, malformed payloads,
+  suffix filtering, and request parameters/auth headers.
+- `test_subfinder.py` — exact argument list, injected runner, option-like
+  domain rejection, timeout, non-zero exit, and missing binary.
+- `test_sources_registry.py` — registry order, unknown names, missing-key
+  skips, and subfinder being opt-in only.
 - `test_runner.py` — sources run in order, never overlap, delay applied via the
   injected `sleep`, one failure isolated from the others.
-- `test_subdomains_stage.py` — `sources` arrays, `raw` summary,
-  `unsupported_stages`, all-sources-failed raises.
+- `test_subdomains_stage.py` — `sources` arrays, skipped sources in `raw`,
+  `unsupported_stages`, and all-sources-failed raises.
 - `test_client.py` — token header, `204` vs `200`, retries on `5xx` and
   connection errors, `Retry-After`, no retry on `401`/`409`, no token in logs.
 - `test_main.py` — one iteration for success, partial, unsupported-only fail,
   and all-sources-fail paths, with fake client, fake stage, and fake sleep.
 
-No test may call crt.sh, the API, or a real subprocess, and no test may sleep
-for real.
+No test may call a provider, the API, or a real subprocess, and no test may
+sleep for real.
 
 ## 15. Local setup
 
@@ -530,8 +664,12 @@ curl.exe -b ..\cookies.txt http://localhost:8000/jobs
 curl.exe -b ..\cookies.txt "http://localhost:8000/programs/1/subdomains?new=true"
 ```
 
-Expected: the job is `done`; subdomains are tagged `crtsh`; the newest hosts
-show `is_new: true`.
+Expected: the job is `done`; subdomains are tagged with the enabled sources
+(`crtsh` with the code default); the newest hosts show `is_new: true`.
+
+After the fixtures pass, enable the keyless sources in `worker/.env` and run
+one manual job before trusting them in normal use. Add subfinder only after
+the pinned binary is installed. Keyed sources stay off until their keys exist.
 
 6. Failure path. Queue another job, then force crt.sh to fail:
 
@@ -552,6 +690,12 @@ Expected: the job is `failed` with an error naming crt.sh.
 4. `feat(worker): add subdomain stage and main loop`
 5. `test(worker): cover cleaning, sources, runner, client, and loop`
 6. `docs(worker): document setup, sources, and env vars`
+7. `feat(worker): add shared HTTP helper for sources`
+8. `feat(worker): add subdomaincenter, anubis, hackertarget sources`
+9. `feat(worker): add certspotter and wayback sources`
+10. `feat(worker): add subfinder source`
+11. `feat(worker): add chaos and virustotal sources (disabled without keys)`
+12. `docs(worker): document sources, timing, and subfinder install`
 
 Keep each commit green. Run the full worker suite before each commit.
 
@@ -566,7 +710,10 @@ Keep each commit green. Run the full worker suite before each commit.
 
 ## 19. Out of scope for v1
 
-- subfinder and other binaries; DNS, HTTP, ports, nuclei.
+- DNS, HTTP probing, ports, and nuclei.
+- The optional `crtsh_pg` source (needs the PostgreSQL client tools).
+- `--drain`, health waiting, and Windows Task Scheduler setup: these are a
+  separate deployment milestone, not part of the source batch.
 - Direct database access.
 - A web UI or Flask app in the worker.
 - Per-job source selection from the API.
@@ -581,11 +728,15 @@ Keep each commit green. Run the full worker suite before each commit.
 - [x] `204` sleeps; network errors back off with jitter.
 - [x] `API_URL` must be HTTPS unless localhost.
 - [x] The token never appears in logs or error messages.
-- [x] crt.sh runs with a timeout, retries once, and streams with a size cap.
-- [x] Unrelated crt.sh SANs are filtered inside the source.
+- [x] Shared `sources/http.py` enforces User-Agent, one retry, and byte caps.
+- [x] Five keyless HTTP sources ship with fixture tests.
+- [x] Optional chaos and VirusTotal modules ship, disabled without keys.
+- [x] Subfinder ships with an injected runner, hard timeout, and pinned v2.17.0.
+- [x] crt.sh uses the shared helper and still runs last.
+- [x] Unrelated provider names are filtered inside each source.
 - [x] Results are cleaned, deduped, and sent as `sources` arrays.
 - [x] One failing source does not stop another.
-- [x] All sources failing marks the job failed.
+- [x] All sources failing or being skipped marks the job failed.
 - [x] Unsupported stages are reported, not silently dropped; only an
       all-unsupported job fails.
 - [x] `--once` completes one job and exits; SIGTERM finishes the current job.

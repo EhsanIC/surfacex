@@ -20,7 +20,7 @@ Most recon tooling is a pile of fast, noisy scripts. SurfaceX is meant to be the
 
 | Stage | What it does | Touches the target |
 | --- | --- | --- |
-| Subdomains | Discovery with crt.sh; more sources plug into the same registry | No, third-party sources only |
+| Subdomains | Passive discovery with subdomain.center, Anubis, HackerTarget, Cert Spotter, Wayback, subfinder, crt.sh, and optional Chaos/VirusTotal | No, third-party sources only |
 | DNS | Resolves names and reads records | DNS servers only |
 | HTTP probing | Status, title, technology | Yes, rate limited |
 | Ports | TCP connect check on allowed ports | Yes, 80 and 443 by default |
@@ -52,7 +52,7 @@ Because the parts only share the API contract, each one can be hosted, replaced,
 - **Dashboard:** Next.js, TypeScript, Tailwind CSS
 - **API:** FastAPI (Python)
 - **Database:** PostgreSQL, with `JSONB` for raw tool output
-- **Worker:** Python (plain HTTP client), with pluggable sources such as crt.sh
+- **Worker:** Python (plain HTTP client), with a pluggable source registry and sequential source runner
 
 ## Project structure
 
@@ -90,6 +90,22 @@ bun install
 bun run dev
 ```
 
+### Worker sources
+
+The worker ships nine source modules. Run order is the order in
+`ENABLED_SOURCES`; crt.sh should stay last.
+
+- **Free, no key:** `subdomaincenter`, `anubis`, `hackertarget`,
+  `certspotter`, `wayback`, `crtsh`.
+- **Optional local binary:** `subfinder` (pinned v2.17.0; set `SUBFINDER_BIN`
+  or put it on `PATH`).
+- **Optional API keys:** `chaos` and `virustotal`. If a key is missing, that
+  source is skipped with a warning and recorded in `raw.skipped_sources`.
+
+The code default is `crtsh` only. `.env.example` shows the full keyless list;
+enable it only after the worker tests pass and you have done one manual run.
+Subfinder is never enabled by default.
+
 ### Configuration
 
 | Variable | Used by | Purpose |
@@ -104,11 +120,19 @@ bun run dev
 | `SESSION_COOKIE_SECURE` | API | Set to `true` on HTTPS; the cookie is HttpOnly + SameSite=Lax |
 | `ALLOWED_ORIGINS` | API | Comma-separated dashboard origins allowed by CORS |
 | `API_URL` | Worker, Dashboard | Base URL of the API; worker requires HTTPS unless it points at localhost |
-| `ENABLED_SOURCES` | Worker | Comma-separated source names (default `crtsh`) |
+| `ENABLED_SOURCES` | Worker | Comma-separated source names in run order (default `crtsh`) |
 | `POLL_INTERVAL_SECONDS` | Worker | Seconds to wait when there is no job (default 5) |
 | `SOURCE_DELAY_SECONDS` | Worker | Gap between sources, so providers are never hit together (default 2) |
-| `SOURCE_TIMEOUT_SECONDS` | Worker | Per-source attempt timeout (default 60) |
-| `SOURCE_RETRY_ATTEMPTS` | Worker | Extra attempts inside a source (default 1) |
+| `SOURCE_TIMEOUT_SECONDS` | Worker | Default timeout passed to each source (default 60) |
+| `SOURCE_RETRY_ATTEMPTS` | Worker | Extra HTTP attempts inside a source (default 1) |
+| `SOURCE_MAX_BYTES` | Worker | Default source response cap (default 10 MiB) |
+| `WAYBACK_MAX_BYTES` | Worker | Wayback response cap (default 20 MiB) |
+| `CRTSH_MAX_BYTES` | Worker | crt.sh response cap (default 20 MiB) |
+| `CHAOS_API_KEY` | Worker | Optional Chaos key; the source is skipped without it |
+| `VIRUSTOTAL_API_KEY` | Worker | Optional VirusTotal key; the source is skipped without it |
+| `VIRUSTOTAL_LIMIT` | Worker | VirusTotal first-page size (default 40) |
+| `SUBFINDER_BIN` | Worker | Name or full path to the subfinder executable |
+| `SUBFINDER_TIMEOUT_SECONDS` | Worker | Hard subfinder subprocess timeout (default 90) |
 | `API_TIMEOUT_SECONDS` | Worker | API request timeout (default 30) |
 | `RETRY_ATTEMPTS` | Worker | Total API attempts per request (default 3) |
 | `LOG_LEVEL` | Worker | Stdout log level (default `INFO`) |
@@ -132,7 +156,7 @@ Active scanning stages should always run from a machine you control, never from 
 
 - [x] Architecture and database design
 - [x] API with worker authentication and job endpoints
-- [x] Worker with subdomain discovery (crt.sh; more sources pluggable)
+- [x] Worker with passive subdomain discovery (nine source modules; keyless set is configurable)
 - [ ] Dashboard with programs, jobs, and results
 - [ ] DNS, HTTP probing, and limited port checks
 - [ ] Opt-in vulnerability checks

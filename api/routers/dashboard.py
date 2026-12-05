@@ -59,6 +59,9 @@ SUBDOMAIN_SQL = """
 """
 SUBDOMAIN_KEYS = ["id", "hostname", "sources", "first_seen", "last_seen", "is_new"]
 
+DEFAULT_PAGE_SIZE = 50
+MAX_PAGE_SIZE = 200
+
 
 def _program(row: tuple) -> dict:
     return dict(zip(PROGRAM_KEYS, row))
@@ -110,40 +113,74 @@ def create_program(payload: ProgramIn) -> dict:
 
 @router.post("/jobs", status_code=201, response_model=JobOut)
 def create_job(payload: JobIn) -> dict:
-    with psycopg.connect(database_url()) as conn, conn.cursor() as cur:
-        cur.execute(
-            "SELECT scope, enabled_stages FROM programs WHERE id = %s",
-            (payload.program_id,),
-        )
-        program = cur.fetchone()
-        if program is None:
-            raise HTTPException(status_code=404, detail="program not found")
-
-        scope, stages = program
-        domain = normalize_hostname(payload.domain) if payload.domain else None
-        if domain is None and scope:
-            domain = scope[0]
-        if domain is None or not in_scope(domain, scope):
-            raise HTTPException(
-                status_code=400, detail="domain is not in the program scope"
+    try:
+        with psycopg.connect(database_url()) as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT scope, enabled_stages FROM programs WHERE id = %s",
+                (payload.program_id,),
             )
+            program = cur.fetchone()
+            if program is None:
+                raise HTTPException(status_code=404, detail="program not found")
 
-        cur.execute(
-            f"""
-            INSERT INTO jobs (program_id, domain, stages)
-            VALUES (%s, %s, %s)
-            RETURNING {JOB_COLUMNS}
-            """,
-            (payload.program_id, domain, stages),
-        )
-        row = cur.fetchone()
+            scope, stages = program
+            if payload.domain:
+                domain = normalize_hostname(payload.domain)
+                if domain is None:
+                    raise HTTPException(status_code=400, detail="invalid domain")
+            elif scope:
+                domain = scope[0]
+            else:
+                raise HTTPException(status_code=400, detail="program has no scope")
+
+            if not in_scope(domain, scope):
+                raise HTTPException(
+                    status_code=400, detail="domain is not in the program scope"
+                )
+
+            cur.execute(
+                f"""
+                INSERT INTO jobs (program_id, domain, stages)
+                VALUES (%s, %s, %s)
+                RETURNING {JOB_COLUMNS}
+                """,
+                (payload.program_id, domain, stages),
+            )
+            row = cur.fetchone()
+    except psycopg.errors.UniqueViolation:
+        # Partial unique index on (program_id, domain) for pending/running jobs.
+        raise HTTPException(
+            status_code=409,
+            detail="a pending or running job already exists for this domain",
+        ) from None
     return _job(row)
 
 
 @router.get("/jobs", response_model=list[JobOut])
-def list_jobs() -> list[dict]:
+def list_jobs(
+    program_id: int | None = Query(
+        default=None, description="Only jobs for this program"
+    ),
+    limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    offset: int = Query(default=0, ge=0),
+) -> list[dict]:
+    where = ""
+    params: list = []
+    if program_id is not None:
+        where = "WHERE program_id = %s"
+        params.append(program_id)
+    params.extend([limit, offset])
+
     with psycopg.connect(database_url()) as conn, conn.cursor() as cur:
-        cur.execute(f"SELECT {JOB_COLUMNS} FROM jobs ORDER BY id DESC")
+        cur.execute(
+            f"""
+            SELECT {JOB_COLUMNS} FROM jobs
+            {where}
+            ORDER BY id DESC
+            LIMIT %s OFFSET %s
+            """,
+            params,
+        )
         rows = cur.fetchall()
     return [_job(row) for row in rows]
 

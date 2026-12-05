@@ -44,6 +44,70 @@ def test_create_job_rejects_out_of_scope_domain(admin, db) -> None:
     }
 
 
+def test_create_job_rejects_invalid_domain(admin, db) -> None:
+    program_id = make_program(admin)
+
+    response = admin.post(
+        "/jobs", json={"program_id": program_id, "domain": "garbage!!"}
+    )
+    assert response.status_code == 400
+    assert response.json() == {"detail": "invalid domain"}
+    assert admin.get("/jobs").json() == []
+
+
+def test_create_job_rejects_a_duplicate_active_job(admin, db) -> None:
+    program_id = make_program(admin)
+    first = admin.post("/jobs", json={"program_id": program_id})
+    assert first.status_code == 201
+
+    duplicate = admin.post("/jobs", json={"program_id": program_id})
+    assert duplicate.status_code == 409
+    assert "already exists" in duplicate.json()["detail"]
+
+    # Once the first job is finished, the domain may be queued again.
+    db.execute(
+        "UPDATE jobs SET status = 'done', finished_at = now() WHERE id = %s",
+        (first.json()["id"],),
+    )
+    again = admin.post("/jobs", json={"program_id": program_id})
+    assert again.status_code == 201
+
+
+def test_list_jobs_filters_and_paginates(admin, db) -> None:
+    first_program = admin.post(
+        "/programs",
+        json={"name": "Acme", "scope": ["a.example.com", "b.example.com"]},
+    ).json()["id"]
+    second_program = admin.post(
+        "/programs", json={"name": "Other", "scope": ["other.test"]}
+    ).json()["id"]
+
+    first_job = admin.post(
+        "/jobs", json={"program_id": first_program, "domain": "a.example.com"}
+    ).json()["id"]
+    second_job = admin.post(
+        "/jobs", json={"program_id": first_program, "domain": "b.example.com"}
+    ).json()["id"]
+    other_job = admin.post(
+        "/jobs", json={"program_id": second_program}
+    ).json()["id"]
+
+    assert [job["id"] for job in admin.get("/jobs").json()] == [
+        other_job,
+        second_job,
+        first_job,
+    ]
+
+    filtered = admin.get(f"/jobs?program_id={first_program}").json()
+    assert [job["id"] for job in filtered] == [second_job, first_job]
+
+    page = admin.get("/jobs?limit=1&offset=1").json()
+    assert [job["id"] for job in page] == [second_job]
+
+    assert admin.get("/jobs?limit=0").status_code == 422
+    assert admin.get("/jobs?offset=-1").status_code == 422
+
+
 def test_create_job_unknown_program(admin, db) -> None:
     response = admin.post("/jobs", json={"program_id": 999999})
     assert response.status_code == 404

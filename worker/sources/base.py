@@ -8,6 +8,10 @@ class SourceError(Exception):
     """A source could not produce results (HTTP, timeout, parse, size)."""
 
 
+class SourceNotConfigured(Exception):
+    """An optional source is enabled but a required setting is missing."""
+
+
 @dataclass
 class FetchResult:
     hosts: list[str] = field(default_factory=list)

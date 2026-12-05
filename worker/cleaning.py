@@ -72,6 +72,27 @@ def clean_hosts(hosts: list[str], source: str) -> tuple[list[str], int]:
     return kept, invalid
 
 
+def filter_hosts(hosts: list[str], domain: str) -> tuple[list[str], int]:
+    """Clean hosts, keep only the requested domain, dedupe, and sort.
+
+    Sources use this for their own noise filter. This is not the program scope
+    check, which the API owns.
+    """
+    kept: list[str] = []
+    seen: set[str] = set()
+    dropped = 0
+    for raw in hosts:
+        host = normalize_hostname(raw)
+        if host is None or not in_domain(host, domain):
+            dropped += 1
+            continue
+        if host in seen:
+            continue
+        seen.add(host)
+        kept.append(host)
+    return sorted(kept), dropped
+
+
 def merge_sources(results) -> list[dict]:
     """Merge SourceResult objects into one entry per host, sorted."""
     by_host: dict[str, set[str]] = {}

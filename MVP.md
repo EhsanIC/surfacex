@@ -275,9 +275,10 @@ surfacex/
     package.json
     tsconfig.json
     next.config.ts
+    components.json           # shadcn/ui; ui alias -> components/atoms
     .env.example              # API_URL
     .env.local                # not committed
-    middleware.ts             # redirect to /login when no session
+    proxy.ts                  # redirect to /login when no session
     app/
       layout.tsx
       globals.css
@@ -292,15 +293,16 @@ surfacex/
         jobs/
           page.tsx            # jobs list with status
     components/
-      programs/
-      jobs/
-      subdomains/
-      ui/                     # buttons, badges, table
+      atoms/                  # shadcn/ui primitives, buttons, badges, table
+      molecules/              # form fields, status rows, stat cards
+      organisms/              # login form, programs table, jobs table
+      templates/              # auth shell, app shell
     lib/
       api.ts                  # apiFetch
       auth.ts                 # session helpers
       types.ts                # response types matching the API
-    hooks/                    # SWR hooks per resource
+      utils.ts                # shadcn cn() helper
+    hooks/                    # reusable client hooks
 
 ## What stays where
   File	Contains

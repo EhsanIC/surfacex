@@ -56,7 +56,7 @@ Because the parts only share the API contract, each one can be hosted, replaced,
 
 ## Tech stack
 
-- **Dashboard:** Next.js, TypeScript, Tailwind CSS
+- **Dashboard:** Next.js, TypeScript, Tailwind CSS, shadcn/ui
 - **API:** FastAPI (Python)
 - **Database:** PostgreSQL, with `JSONB` for raw tool output
 - **Worker:** Python (plain HTTP client), with a pluggable source registry and sequential source runner
@@ -67,8 +67,15 @@ Because the parts only share the API contract, each one can be hosted, replaced,
 surfacex/
   api/          # FastAPI backend
   worker/       # Scanner worker
-  dashboard/    # Next.js frontend
+  dashboard/    # Next.js frontend (atomic design + shadcn/ui)
 ```
+
+### Frontend conventions
+
+The dashboard uses atomic design only: `components/atoms`, `molecules`,
+`organisms`, and `templates`; `app/` contains pages. shadcn/ui primitives are
+atoms. Do not create feature folders such as `components/programs/`. See
+[`ARCHITECTURE.md`](ARCHITECTURE.md#frontend-design-structure).
 
 ## Getting started
 

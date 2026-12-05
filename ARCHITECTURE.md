@@ -189,6 +189,44 @@ conflict the API unions the incoming sources into the stored array, so a later
 scan never loses an earlier source. Per-source `count`, `dropped`,
 `duration_ms`, and `error` are stored in `raw`.
 
+## Frontend design structure
+
+The dashboard uses **atomic design only** for UI code and **shadcn/ui** for
+primitives. Do not add feature folders such as `components/programs/` or
+`components/jobs/`.
+
+```text
+dashboard/
+  app/                    # routes/pages; compose, do not hold reusable UI
+  components/
+    atoms/                # smallest elements; shadcn/ui primitives live here
+    molecules/            # small compositions with one purpose
+    organisms/            # page sections
+    templates/            # page shells and layouts
+  lib/                    # API client, auth, types, utilities
+  hooks/                  # reusable client hooks only
+```
+
+| Layer | Contains | Examples |
+| --- | --- | --- |
+| Atoms | Smallest visual elements; shadcn/ui primitives | Button, Input, Label, Badge, Table primitives, Dialog |
+| Molecules | Two or three atoms with one job | Form field, status badge, stat card, job status row |
+| Organisms | A full section of a page | Login form, program create form, programs table, jobs table, subdomain table, app nav |
+| Templates | Page-level shells with slots | Auth shell, authenticated app shell |
+| Pages | Route files in `app/` | `/login`, `/programs`, `/programs/[id]`, `/jobs` |
+
+Rules:
+
+- **No feature folders.** Choose the atomic layer by scope, not by feature.
+- **shadcn/ui is the only component library.** Generated primitives are atoms.
+  Configure `components.json` so `aliases.ui` points at
+  `@/components/atoms`, not a separate `components/ui` layer.
+- **Pages compose; templates lay out.** Prefer data fetching in pages and
+  server components, then pass plain props into organisms.
+- **Atoms and molecules stay presentational.** No API calls and no route
+  knowledge.
+- **One component per file.** File name matches the component.
+
 ## Who cleans what
 
 - **Worker (light cleaning):** lowercase, strip `*.` prefixes and trailing dots, drop duplicates within the run, tag each result with its source, and include per-source run details in the raw output. Sources may drop their own obvious noise (crt.sh SANs outside the requested domain); this is not the program scope check.

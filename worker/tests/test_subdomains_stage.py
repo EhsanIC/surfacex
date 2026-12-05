@@ -1,0 +1,105 @@
+import pytest
+
+from sources.base import FetchResult
+from stages.subdomains import AllSourcesFailed
+from stages.subdomains import run as run_stage
+
+
+class FakeSource:
+    def __init__(self, name, hosts=None, dropped=0, error=None):
+        self.name = name
+        self.hosts = hosts or []
+        self.dropped = dropped
+        self.error = error
+
+    def fetch(self, domain, *, timeout):
+        if self.error is not None:
+            raise self.error
+        return FetchResult(hosts=list(self.hosts), dropped=self.dropped)
+
+
+class TestSubdomainStage:
+    def test_merges_sources_per_host(self):
+        sources = [
+            FakeSource(
+                "crtsh",
+                ["WWW.example.com", "*.api.example.com", "bad host"],
+            ),
+            FakeSource(
+                "wayback",
+                ["www.example.com", "mail.example.com"],
+                dropped=2,
+            ),
+        ]
+
+        payload = run_stage(
+            "example.com",
+            sources,
+            timeout=5,
+            delay=0,
+            sleep=lambda _: None,
+            requested_stages=["subdomains"],
+        )
+
+        assert payload["stages_ran"] == ["subdomains"]
+        assert payload["subdomains"] == [
+            {"hostname": "api.example.com", "sources": ["crtsh"]},
+            {"hostname": "mail.example.com", "sources": ["wayback"]},
+            {"hostname": "www.example.com", "sources": ["crtsh", "wayback"]},
+        ]
+        assert payload["raw"]["domain"] == "example.com"
+        assert payload["raw"]["requested_stages"] == ["subdomains"]
+        assert payload["raw"]["unsupported_stages"] == []
+        assert payload["raw"]["sources"]["crtsh"] == {
+            "status": "ok",
+            "count": 2,
+            "dropped": 1,
+            "duration_ms": payload["raw"]["sources"]["crtsh"]["duration_ms"],
+            "error": None,
+        }
+        assert payload["raw"]["sources"]["wayback"]["dropped"] == 2
+
+    def test_reports_unsupported_stages_but_still_completes(self):
+        payload = run_stage(
+            "example.com",
+            [FakeSource("crtsh", ["www.example.com"])],
+            timeout=5,
+            delay=0,
+            sleep=lambda _: None,
+            requested_stages=["subdomains", "dns"],
+        )
+
+        assert payload["stages_ran"] == ["subdomains"]
+        assert payload["raw"]["unsupported_stages"] == ["dns"]
+
+    def test_all_sources_failed_raises(self):
+        sources = [
+            FakeSource("crtsh", error=RuntimeError("down")),
+            FakeSource("wayback", error=RuntimeError("also down")),
+        ]
+
+        with pytest.raises(AllSourcesFailed, match="all sources failed"):
+            run_stage(
+                "example.com",
+                sources,
+                timeout=5,
+                delay=0,
+                sleep=lambda _: None,
+            )
+
+    def test_one_source_with_zero_hosts_still_completes(self):
+        payload = run_stage(
+            "example.com",
+            [
+                FakeSource("crtsh", []),
+                FakeSource("wayback", error=RuntimeError("down")),
+            ],
+            timeout=5,
+            delay=0,
+            sleep=lambda _: None,
+        )
+
+        assert payload["subdomains"] == []
+        assert payload["raw"]["sources"]["crtsh"]["status"] == "ok"
+        assert payload["raw"]["sources"]["wayback"]["status"] == "error"
+        assert "down" in payload["raw"]["sources"]["wayback"]["error"]

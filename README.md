@@ -101,8 +101,13 @@ uv run main.py --once   # claim at most one job, then exit
 # Dashboard
 cd dashboard
 bun install
+cp .env.example .env.local   # API_URL=http://localhost:8000
 bun run dev
 ```
+
+Open <http://localhost:3000>. The browser talks to the API through the
+dashboard's `/api/backend/*` rewrite, so the admin session cookie stays
+first-party.
 
 ### Worker sources
 
@@ -171,7 +176,7 @@ Active scanning stages should always run from a machine you control, never from 
 - [x] Architecture and database design
 - [x] API with worker authentication and job endpoints
 - [x] Worker with passive subdomain discovery (nine source modules; keyless set is configurable)
-- [ ] Dashboard with programs, jobs, and results
+- [x] Dashboard with programs, jobs, and results
 - [ ] DNS, HTTP probing, and limited port checks
 - [ ] Opt-in vulnerability checks
 - [ ] DNS brute force with wildcard filtering

@@ -95,6 +95,7 @@ and the extra stages are documented in
 - [x] `GET /jobs` and `GET /jobs/{id}`
 - [x] `GET /programs/{id}/subdomains` with a "new since last scan" filter
 - [x] Basic login: a single admin user from an environment variable
+- [x] `GET /auth/me` and `POST /auth/logout` for dashboard session handling
 
 ### Configuration
 
@@ -212,7 +213,7 @@ surfacex/
     routers/
       __init__.py
       worker.py               # /worker/jobs/next, /worker/jobs/{id}/results, /worker/jobs/{id}/fail
-      auth.py                 # POST /auth/login
+      auth.py                 # POST /auth/login, GET /auth/me, POST /auth/logout
       dashboard.py            # programs, jobs, subdomains (admin session)
 
     services/
@@ -289,7 +290,8 @@ surfacex/
         programs/
           page.tsx            # programs list + create form
           [id]/
-            page.tsx          # subdomain results table, "Start scan" button
+            page.tsx          # server page; validates the program id
+            program-detail.tsx # results, jobs, "Start scan" client UI
         jobs/
           page.tsx            # jobs list with status
     components/
@@ -298,11 +300,11 @@ surfacex/
       organisms/              # login form, programs table, jobs table
       templates/              # auth shell, app shell
     lib/
-      api.ts                  # apiFetch
-      auth.ts                 # session helpers
+      api.ts                  # apiFetch + API error formatting
+      format.ts               # date and number formatting
       types.ts                # response types matching the API
       utils.ts                # shadcn cn() helper
-    hooks/                    # reusable client hooks
+    hooks/                    # programs, jobs, and subdomain data hooks
 
 ## What stays where
   File	Contains

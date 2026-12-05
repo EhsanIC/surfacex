@@ -146,7 +146,9 @@ after the MVP and the core later stages work.
 
 - `GET /worker/jobs/next` returns a pending job (domain, enabled stages, and limits such as ports and rate) and marks it `running`.
 - `POST /worker/jobs/{id}/results` receives results for the stages that ran (subdomains, DNS, HTTP, ports, findings) plus raw output, then marks the job `done`.
-- Authentication uses a long random worker token sent in a header. Keep it separate from user logins so it can be revoked on its own.
+- Worker authentication uses a long random token sent in a header. Keep it separate from user logins so it can be revoked on its own.
+- Dashboard authentication uses `POST /auth/login`, `GET /auth/me`, and `POST /auth/logout` with a signed HttpOnly session cookie.
+- Dashboard data uses `GET/POST /programs`, `GET/POST /jobs`, `GET /jobs/{id}`, and `GET /programs/{id}/subdomains?new=true`.
 
 ## Worker modules
 

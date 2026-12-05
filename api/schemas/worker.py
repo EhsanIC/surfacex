@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 class SubdomainIn(BaseModel):
     hostname: str
-    source: str = "unknown"
+    sources: list[str] = Field(default_factory=lambda: ["unknown"])
 
 
 class ResultsIn(BaseModel):

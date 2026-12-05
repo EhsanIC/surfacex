@@ -72,7 +72,8 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
         if host is None:
             invalid += 1
             continue
-        by_host.setdefault(host, set()).add(clean_source(item.source))
+        sources = {clean_source(source) for source in item.sources} or {"unknown"}
+        by_host.setdefault(host, set()).update(sources)
     found = len(by_host)
     if invalid:
         # Invalid hostnames never became candidates, so they are not part of
@@ -99,19 +100,29 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
                     status_code=409, detail=f"job is {status!r}, not 'running'"
                 )
 
-            out_of_scope = 0
+            rows = [
+                {"hostname": host, "sources": sorted(sources)}
+                for host, sources in by_host.items()
+                if in_scope(host, scope)
+            ]
+            # Counts always reconcile: found = new + updated + dropped.
+            # "dropped" means out of scope only; invalid inputs are logged and
+            # excluded from every counter.
+            dropped = found - len(rows)
+
+            raw = dict(payload.raw or {})
+            raw["job_id"] = job_id
             inserted_new = 0
-            for host, sources in by_host.items():
-                if not in_scope(host, scope):
-                    out_of_scope += 1
-                    continue
-                raw = dict(payload.raw or {})
-                raw["job_id"] = job_id
+            if rows:
+                # One round trip for the whole batch. On conflict the stored
+                # sources are unioned, never replaced.
                 cur.execute(
                     """
                     INSERT INTO subdomains
                         (program_id, hostname, sources, first_seen_job_id, raw)
-                    VALUES (%s, %s, %s, %s, %s)
+                    SELECT %s, r.hostname, r.sources, %s, %s
+                    FROM jsonb_to_recordset(%s::jsonb)
+                        AS r(hostname text, sources text[])
                     ON CONFLICT (program_id, hostname) DO UPDATE SET
                         sources = (
                             SELECT array_agg(DISTINCT s)
@@ -121,15 +132,12 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
                         raw = EXCLUDED.raw
                     RETURNING (xmax = 0) AS inserted
                     """,
-                    (program_id, host, sorted(sources), job_id, Json(raw)),
+                    (program_id, job_id, Json(raw), Json(rows)),
                 )
-                if cur.fetchone()[0]:
-                    inserted_new += 1
-            # Counts always reconcile: found = new + updated + dropped.
-            # "dropped" means out of scope only; invalid inputs are logged and
-            # excluded from every counter.
-            dropped = out_of_scope
-            updated = found - out_of_scope - inserted_new
+                inserted_new = sum(
+                    1 for (inserted,) in cur.fetchall() if inserted
+                )
+            updated = len(rows) - inserted_new
 
             cur.execute(
                 """

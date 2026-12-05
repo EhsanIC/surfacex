@@ -86,12 +86,12 @@ def test_results_mixed_payload(client, auth, db) -> None:
     payload = {
         "stages_ran": ["subdomains"],
         "subdomains": [
-            {"hostname": "WWW.Example.com", "source": "subfinder"},
-            {"hostname": "www.example.com.", "source": "crtsh"},
-            {"hostname": "*.api.example.com", "source": "SubFinder"},
-            {"hostname": "evil.com", "source": "crtsh"},
-            {"hostname": "notexample.com", "source": "crtsh"},
-            {"hostname": "not a hostname", "source": "crtsh"},
+            {"hostname": "WWW.Example.com", "sources": ["subfinder"]},
+            {"hostname": "www.example.com.", "sources": ["crtsh"]},
+            {"hostname": "*.api.example.com", "sources": ["SubFinder"]},
+            {"hostname": "evil.com", "sources": ["crtsh"]},
+            {"hostname": "notexample.com", "sources": ["crtsh"]},
+            {"hostname": "not a hostname", "sources": ["crtsh"]},
         ],
         "raw": {"tool": "subfinder"},
     }
@@ -147,7 +147,7 @@ def test_results_rejects_job_that_is_still_pending(client, auth, db) -> None:
     response = client.post(
         f"/worker/jobs/{job_id}/results",
         headers=auth,
-        json={"subdomains": [{"hostname": "www.example.com", "source": "subfinder"}]},
+        json={"subdomains": [{"hostname": "www.example.com", "sources": ["subfinder"]}]},
     )
     assert response.status_code == 409
     assert "pending" in response.json()["detail"]
@@ -158,7 +158,7 @@ def test_results_unknown_job_returns_404(client, auth, db) -> None:
     response = client.post(
         "/worker/jobs/999999/results",
         headers=auth,
-        json={"subdomains": [{"hostname": "www.example.com", "source": "subfinder"}]},
+        json={"subdomains": [{"hostname": "www.example.com", "sources": ["subfinder"]}]},
     )
     assert response.status_code == 404
     assert response.json() == {"detail": "job not found"}
@@ -167,8 +167,8 @@ def test_results_unknown_job_returns_404(client, auth, db) -> None:
 def test_second_scan_reports_only_updates(client, auth, db) -> None:
     program_id = make_program(db)
     hosts = [
-        {"hostname": "www.example.com", "source": "subfinder"},
-        {"hostname": "api.example.com", "source": "subfinder"},
+        {"hostname": "www.example.com", "sources": ["subfinder"]},
+        {"hostname": "api.example.com", "sources": ["subfinder"]},
     ]
 
     first_job = make_job(db, program_id, status="running")
@@ -190,8 +190,8 @@ def test_second_scan_reports_only_updates(client, auth, db) -> None:
         headers=auth,
         json={
             "subdomains": [
-                {"hostname": "www.example.com", "source": "crtsh"},
-                {"hostname": "API.example.com.", "source": "subfinder"},
+                {"hostname": "www.example.com", "sources": ["crtsh"]},
+                {"hostname": "API.example.com.", "sources": ["subfinder"]},
             ]
         },
     )
@@ -230,6 +230,82 @@ def test_second_scan_reports_only_updates(client, auth, db) -> None:
     assert provenance == first_job  # the later scan does not take ownership
 
 
+def test_multiple_sources_are_kept(client, auth, db) -> None:
+    program_id = make_program(db)
+    job_id = make_job(db, program_id, status="running")
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/results",
+        headers=auth,
+        json={
+            "subdomains": [
+                {"hostname": "www.example.com", "sources": ["crtsh", "wayback"]}
+            ]
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["new"] == 1
+    assert subdomains_for(db, program_id) == [
+        ("www.example.com", ["crtsh", "wayback"])
+    ]
+
+
+def test_later_scan_unions_sources(client, auth, db) -> None:
+    program_id = make_program(db)
+    host = {"hostname": "www.example.com"}
+
+    first_job = make_job(db, program_id, status="running")
+    first = client.post(
+        f"/worker/jobs/{first_job}/results",
+        headers=auth,
+        json={"subdomains": [{**host, "sources": ["crtsh"]}]},
+    )
+    assert first.status_code == 200
+    assert first.json()["new"] == 1
+
+    second_job = make_job(db, program_id, status="running")
+    second = client.post(
+        f"/worker/jobs/{second_job}/results",
+        headers=auth,
+        json={"subdomains": [{**host, "sources": ["wayback"]}]},
+    )
+    assert second.status_code == 200
+    assert second.json()["new"] == 0
+    assert second.json()["updated"] == 1
+
+    # The conflict path unions; it does not replace the earlier source.
+    assert subdomains_for(db, program_id) == [
+        ("www.example.com", ["crtsh", "wayback"])
+    ]
+
+
+def test_large_batch_is_inserted(client, auth, db) -> None:
+    program_id = make_program(db)
+    job_id = make_job(db, program_id, status="running")
+    hosts = [
+        {"hostname": f"host{i}.example.com", "sources": ["crtsh"]}
+        for i in range(250)
+    ]
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/results",
+        headers=auth,
+        json={"subdomains": hosts},
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ok",
+        "found": 250,
+        "new": 250,
+        "updated": 0,
+        "dropped": 0,
+    }
+    stored = db.execute(
+        "SELECT count(*) FROM subdomains WHERE program_id = %s", (program_id,)
+    ).fetchone()[0]
+    assert stored == 250
+
+
 def test_fail_job_stores_error(client, auth, db) -> None:
     program_id = make_program(db)
     job_id = make_job(db, program_id, status="running")
@@ -262,7 +338,7 @@ def test_results_rejects_a_done_job(client, auth, db) -> None:
     response = client.post(
         f"/worker/jobs/{job_id}/results",
         headers=auth,
-        json={"subdomains": [{"hostname": "www.example.com", "source": "subfinder"}]},
+        json={"subdomains": [{"hostname": "www.example.com", "sources": ["subfinder"]}]},
     )
     assert response.status_code == 409
 

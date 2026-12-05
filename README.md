@@ -20,7 +20,7 @@ Most recon tooling is a pile of fast, noisy scripts. SurfaceX is meant to be the
 
 | Stage | What it does | Touches the target |
 | --- | --- | --- |
-| Subdomains | Discovery with subfinder and crt.sh | No, third-party sources only |
+| Subdomains | Discovery with crt.sh; more sources plug into the same registry | No, third-party sources only |
 | DNS | Resolves names and reads records | DNS servers only |
 | HTTP probing | Status, title, technology | Yes, rate limited |
 | Ports | TCP connect check on allowed ports | Yes, 80 and 443 by default |
@@ -52,7 +52,7 @@ Because the parts only share the API contract, each one can be hosted, replaced,
 - **Dashboard:** Next.js, TypeScript, Tailwind CSS
 - **API:** FastAPI (Python)
 - **Database:** PostgreSQL, with `JSONB` for raw tool output
-- **Worker:** Python, using subfinder, crt.sh, and Nuclei
+- **Worker:** Python (plain HTTP client), with pluggable sources such as crt.sh
 
 ## Project structure
 
@@ -79,7 +79,10 @@ uv run uvicorn main:app --reload
 cd worker
 uv venv --python 3.12
 uv pip install -r requirements.txt
-# set API_URL and WORKER_TOKEN, then run the worker
+cp .env.example .env
+# set API_URL and WORKER_TOKEN (same token as the API), then:
+uv run main.py          # poll forever
+uv run main.py --once   # claim at most one job, then exit
 
 # Dashboard
 cd dashboard
@@ -100,7 +103,15 @@ bun run dev
 | `SESSION_SECRET` | API | Signs the dashboard login cookie |
 | `SESSION_COOKIE_SECURE` | API | Set to `true` on HTTPS; the cookie is HttpOnly + SameSite=Lax |
 | `ALLOWED_ORIGINS` | API | Comma-separated dashboard origins allowed by CORS |
-| `API_URL` | Worker, Dashboard | Base URL of the API |
+| `API_URL` | Worker, Dashboard | Base URL of the API; worker requires HTTPS unless it points at localhost |
+| `ENABLED_SOURCES` | Worker | Comma-separated source names (default `crtsh`) |
+| `POLL_INTERVAL_SECONDS` | Worker | Seconds to wait when there is no job (default 5) |
+| `SOURCE_DELAY_SECONDS` | Worker | Gap between sources, so providers are never hit together (default 2) |
+| `SOURCE_TIMEOUT_SECONDS` | Worker | Per-source attempt timeout (default 60) |
+| `SOURCE_RETRY_ATTEMPTS` | Worker | Extra attempts inside a source (default 1) |
+| `API_TIMEOUT_SECONDS` | Worker | API request timeout (default 30) |
+| `RETRY_ATTEMPTS` | Worker | Total API attempts per request (default 3) |
+| `LOG_LEVEL` | Worker | Stdout log level (default `INFO`) |
 
 The dashboard should call the API through Next.js (rewrites or route handlers), so the browser only ever talks to one origin. That keeps the admin session cookie first-party and avoids cross-site cookie and CSRF problems; set `SESSION_COOKIE_SECURE=true` once the API is on HTTPS.
 
@@ -120,8 +131,8 @@ Active scanning stages should always run from a machine you control, never from 
 ## Roadmap
 
 - [x] Architecture and database design
-- [ ] API with worker authentication and job endpoints
-- [ ] Worker with subdomain discovery
+- [x] API with worker authentication and job endpoints
+- [x] Worker with subdomain discovery (crt.sh; more sources pluggable)
 - [ ] Dashboard with programs, jobs, and results
 - [ ] DNS, HTTP probing, and limited port checks
 - [ ] Opt-in vulnerability checks

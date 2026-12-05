@@ -101,14 +101,14 @@ Each of these is a separate small step after the MVP works.
 
 ## 3. Worker (Python)
 
-- [ ] Read `API_URL` and `WORKER_TOKEN` from environment variables
-- [ ] Main loop: poll `/worker/jobs/next`, sleep when there is nothing, back off on errors
-- [ ] Run subfinder and crt.sh, each with a timeout
-- [ ] Light cleaning: lowercase, strip `*.` and trailing dots, dedupe within the run
-- [ ] Tag each result with its source and job ID
-- [ ] Post results with the raw tool output
-- [ ] On failure, post to `/worker/jobs/{id}/fail` with the error
-- [ ] Retry with backoff on network errors so results are not lost
+- [x] Read `API_URL` and `WORKER_TOKEN` from environment variables
+- [x] Main loop: poll `/worker/jobs/next`, sleep when there is nothing, back off on errors
+- [x] Run crt.sh with a timeout (subfinder deferred; sources are pluggable)
+- [x] Light cleaning: lowercase, strip `*.` and trailing dots, dedupe within the run
+- [x] Tag each result with its source (the API attaches the job ID)
+- [x] Post results with the raw per-source run details
+- [x] On failure, post to `/worker/jobs/{id}/fail` with the error
+- [x] Retry with backoff on network errors so results are not lost
 
 ---
 
@@ -229,19 +229,26 @@ surfacex/
     client.py                 # API calls with retry and backoff
     cleaning.py               # lowercase, strip, dedupe within the run
     stages/
-      __init__.py
-      subdomains.py           # runs subfinder + crt.sh, merges results
-    tools/
-      __init__.py
-      subfinder.py            # subprocess wrapper with timeout
-      crtsh.py                # HTTP query with timeout
+      __init__.py             # SUPPORTED_STAGES
+      subdomains.py           # runs sources, merges results, builds payload
+    sources/
+      __init__.py             # registry: one entry per source
+      base.py                 # Source protocol + FetchResult
+      runner.py               # sequential queue with a delay
+      crtsh.py                # HTTP query with timeout and SAN filtering
     requirements.txt
     requirements-dev.txt
+    pytest.ini
+    WORKER.md                 # build guide and design notes
     .env.example
     .env                      # not committed
     tests/
       test_cleaning.py
       test_crtsh.py
+      test_runner.py
+      test_subdomains_stage.py
+      test_client.py
+      test_main.py
 
   dashboard/
     package.json

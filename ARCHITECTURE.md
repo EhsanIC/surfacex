@@ -65,10 +65,40 @@ SurfaceX runs five stages, and each one that touches the target is limited by de
 - `POST /worker/jobs/{id}/results` receives results for the stages that ran (subdomains, DNS, HTTP, ports, findings) plus raw output, then marks the job `done`.
 - Authentication uses a long random worker token sent in a header. Keep it separate from user logins so it can be revoked on its own.
 
+## Worker modules
+
+The worker is a plain Python HTTP client. It never opens a port and never holds
+database credentials. Each source and each save step has its own module:
+
+```text
+worker/
+  main.py          # poll loop, --once, SIGINT/SIGTERM
+  config.py        # env + worker/.env, API_URL validation
+  client.py        # /worker/jobs calls with retries and backoff
+  cleaning.py      # normalize, dedupe, merge sources per host
+  sources/
+    base.py        # Source protocol, FetchResult, SourceResult
+    runner.py      # sequential queue with a delay between sources
+    crtsh.py       # first source (v1)
+    __init__.py    # registry: adding a source is one file + one entry
+  stages/
+    subdomains.py  # run sources, merge, build the results payload
+```
+
+A source only fetches. The stage merges. The client posts to
+`POST /worker/jobs/{id}/results`, which is the worker's "save" step. Subfinder,
+chaos, and wayback can be added later without changing the stage or the API
+contract. Sources run sequentially with `SOURCE_DELAY_SECONDS` between them.
+
+The results payload sends one entry per host with a `sources` array. On
+conflict the API unions the incoming sources into the stored array, so a later
+scan never loses an earlier source. Per-source `count`, `dropped`,
+`duration_ms`, and `error` are stored in `raw`.
+
 ## Who cleans what
 
-- **Worker (light cleaning):** lowercase, strip `*.` prefixes and trailing dots, drop duplicates within the run, tag each result with its source and job ID, and include the raw output.
-- **API (authoritative):** validate the payload, check results against the program scope, deduplicate against stored data, mark new subdomains, and update job status.
+- **Worker (light cleaning):** lowercase, strip `*.` prefixes and trailing dots, drop duplicates within the run, tag each result with its source, and include per-source run details in the raw output. Sources may drop their own obvious noise (crt.sh SANs outside the requested domain); this is not the program scope check.
+- **API (authoritative):** validate the payload, check results against the program scope, deduplicate against stored data, merge sources per host, mark new subdomains, and update job status.
 
 ## Hosting ($0 target)
 
@@ -86,7 +116,7 @@ Develop and test locally first, commit and push to GitHub from the start, then d
 
 1. Database schema.
 2. API with auth and the two worker endpoints.
-3. Worker (subfinder and crt.sh, with timeouts, retry with backoff, and sleep between polls).
+3. Worker (crt.sh first, with timeouts, retry with backoff, and sleep between polls; subfinder is deferred).
 4. Dashboard: programs, scan jobs, results, and a "new since last scan" view.
 5. Later stages, one at a time: DNS, HTTP probing, limited port checks, then opt-in vulnerability checks. Scraping and scheduling come after that.
 
@@ -94,9 +124,10 @@ Develop and test locally first, commit and push to GitHub from the start, then d
 
 ## Current status
 
-- Folders `api/`, `worker/`, and `dashboard/` set up; packages installed in `api/`.
-- `api/main.py`, `api/seed.py`, and `api/schema.sql` created and ready to be filled in.
-- Next: get the API running and pass the curl test, then write the worker.
+- API is built: admin session auth, worker token auth, programs/jobs/subdomains, and stuck-job recovery.
+- Worker is built: poll loop, crt.sh source, sequential source runner, multi-source results, and unit tests.
+- Dashboard is next: programs, scan jobs, results, and the "new since last scan" view.
+- Subfinder and the remaining stages are deferred; the source registry is ready for them.
 
 ## Safety and scope
 

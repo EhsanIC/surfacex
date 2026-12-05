@@ -17,9 +17,8 @@ One repo (monorepo) for now. Each part deploys from its own folder, and the part
 ```
 surfacex/
   api/          # FastAPI
-  worker/       # Python script
+  worker/       # Python script; reference/Guard/ inside is git-ignored
   dashboard/    # Next.js
-  reference/    # old Guard code, for reading only (git-ignored)
   docker-compose.yml   # local Postgres (optional)
   .gitignore
   README.md
@@ -27,7 +26,7 @@ surfacex/
 
 - **Vercel** uses `dashboard/` as its Root Directory.
 - **Render** uses `api/` as its Root Directory.
-- The old Guard code lives in `reference/guard-old/`, outside the tracked code. Useful pieces are ported into the worker one at a time. Check it for secrets before use.
+- The old Guard code lives in `worker/reference/Guard/`, outside the tracked code. Useful pieces are ported into the worker one at a time. Check it for secrets before use.
 - Split into separate repos later only if the worker becomes its own product, someone else works on one part, or deploy permissions need to differ.
 
 ## Scan stages and risk limits
@@ -48,6 +47,90 @@ SurfaceX runs five stages, and each one that touches the target is limited by de
 - **Audit log.** Every scan records who started it, on what target, with which stages, and when.
 - **Active stages run from a machine you control,** never from CI or free sandboxes, and never as an open scanner for visitors of the demo.
 - **Results are stored per stage,** each in its own table linked to the subdomain, so stages can ship one at a time.
+
+## Guard reference baseline
+
+The old Guard code lives in `worker/reference/Guard/` and is git-ignored. It is
+a behavior reference, not a code template: parts of it are broken or
+environment-specific. The pipeline it actually ran was:
+
+```text
+enum/          subfinder, crt.sh, chaos, wayback, VirusTotal
+   -> Subdomains          hostname + providers
+ns/            shuffledns wildcard filter + dnsx A records
+   -> LiveSubdomains      ips, cdn (always empty)
+http/          httpx --ports 443
+   -> http                tech, title, status_code, headers,
+                          url, final_url, favicon
+nuclei/        nuclei on stored http.url
+   -> Telegram only       findings are not persisted
+```
+
+| Stage | What Guard actually did |
+| --- | --- |
+| Subdomains | Ran `subfinder`, `crt.sh`, Chaos, Wayback, and VirusTotal; stored each host with its provider names. |
+| DNS | Used `shuffledns` to filter wildcards and `dnsx` to resolve A records into `LiveSubdomains`. This was the liveness check. |
+| HTTP | Ran `httpx` on DNS-live hosts with `--ports 443` and stored service metadata. It did not probe port 80. |
+| Nuclei | Ran `nuclei` against stored `http.url` values and sent results to Telegram; findings were not saved. |
+
+**Stored data**
+
+| Collection | Fields |
+| --- | --- |
+| `Subdomains` | `program_name`, `subdomain`, `scope`, `providers`, `created_date`, `last_update` |
+| `LiveSubdomains` | `program_name`, `subdomain`, `scope`, `ips`, `cdn`, `created_date`, `last_update` |
+| `http` | `program_name`, `subdomain`, `scope`, `ips`, `tech`, `title`, `status_code`, `headers`, `url`, `final_url`, `favicon`, `created_date`, `last_update` |
+
+`cdn` was always written as an empty string. CDN classification and CNAME/TXT
+storage are TODOs in the reference, not working features.
+
+**Notifications:** Guard sent Telegram messages for a new live subdomain, a new
+HTTP service, and changes to a service's title, status code, or favicon.
+
+**What Guard did not do**
+
+- No port scanner and no port range. `httpx --ports 443` is a single-port HTTP
+  probe, not a scan.
+- No raw TCP liveness check. "Online" meant DNS-resolved; "web live" meant
+  port 443 answered an HTTP(S) request.
+- No port 80 probe.
+- No response-body storage, screenshots, or persistent Nuclei findings.
+- No CDN detection, private-IP filtering, or CNAME/TXT fields.
+
+**Reference caveats:** `guard_http.py` can hit an unbound `live_subs` when no
+DNS-live hosts exist and assumes one JSON object per `httpx` call. `app.py` has
+route and casing inconsistencies (`Http` vs `http`,
+`/api/http/provider/<program>`). `ns/` needs zsh, `~/.resolvers`,
+`shuffledns`, `massdns`, and `dnsx`. Do not copy these paths verbatim.
+
+**How SurfaceX differs:** DNS, HTTP probing, ports, and nuclei become separate
+API-visible stages. The Ports stage is new; it is not inherited from Guard.
+Nuclei findings are stored and opt-in. Scope and limits stay in the API.
+
+## Extra stages and integrations (post-MVP)
+
+These are deliberately outside the five core stages. Ship them one at a time
+after the MVP and the core later stages work.
+
+| Extra item | Type | What it adds | Default |
+| --- | --- | --- | --- |
+| DNS brute force | Active stage | Wordlist-based discovery plus wildcard filtering before brute force and HTTP probing. | Off |
+| HTTP enrichment | HTTP sub-stage | Favicon hash, response headers, final URL, and redirect chain on top of status/title/tech. | Off |
+| c99 import | Manual source | Import a c99 JSON export and tag results with `c99`. | Manual only |
+| Telegram alerts | Integration | Notify on new or changed hosts and services, like Guard did. | Off |
+
+- **Wildcard filtering belongs inside DNS brute force.** It is a prerequisite,
+  not a separate stage: filter wildcards before brute force and before HTTP
+  probing, or results become noisy.
+- **DNS brute force is the highest-risk extra.** It is active DNS traffic; cap
+  the wordlist, rate, and total queries per job, and require an explicit
+  per-program allowlist.
+- **HTTP enrichment adds requests and fields.** Keep it opt-in per program and
+  store the new fields alongside the existing HTTP result.
+- **c99 import is passive and manual.** It adds no target traffic; the operator
+  uploads the JSON export.
+- **Telegram is an outbound integration, not a scan stage.** Keep the token and
+  chat ID in environment variables, never in logs or the repo.
 
 ## Decisions so far
 
@@ -130,6 +213,7 @@ Develop and test locally first, commit and push to GitHub from the start, then d
 3. Worker (crt.sh first, then the keyless source modules and optional subfinder, with timeouts, retry with backoff, and sleep between polls).
 4. Dashboard: programs, scan jobs, results, and a "new since last scan" view.
 5. Later stages, one at a time: DNS, HTTP probing, limited port checks, then opt-in vulnerability checks. Scraping and scheduling come after that.
+6. Extra stages and integrations after those: DNS brute force, HTTP enrichment, c99 import, Telegram alerts. See [Extra stages and integrations](#extra-stages-and-integrations-post-mvp).
 
 **First milestone:** insert one job manually, run the worker, and see subdomains appear in the database.
 
@@ -139,6 +223,7 @@ Develop and test locally first, commit and push to GitHub from the start, then d
 - Worker is built: poll loop, shared HTTP source helper, five keyless HTTP sources, optional Chaos/VirusTotal, an optional subfinder module, crt.sh, sequential source runner, multi-source results, and unit tests.
 - Dashboard is next: programs, scan jobs, results, and the "new since last scan" view.
 - DNS, HTTP probing, ports, and vulnerabilities remain deferred. `crtsh_pg`, `--drain`, and Task Scheduler setup are separate later milestones.
+- Extra stages and integrations are documented but not scheduled: DNS brute force, HTTP enrichment, c99 import, and Telegram alerts.
 
 ## Safety and scope
 

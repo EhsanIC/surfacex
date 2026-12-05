@@ -23,8 +23,15 @@ Most recon tooling is a pile of fast, noisy scripts. SurfaceX is meant to be the
 | Subdomains | Passive discovery with subdomain.center, Anubis, HackerTarget, Cert Spotter, Wayback, subfinder, crt.sh, and optional Chaos/VirusTotal | No, third-party sources only |
 | DNS | Resolves names and reads records | DNS servers only |
 | HTTP probing | Status, title, technology | Yes, rate limited |
-| Ports | TCP connect check on allowed ports | Yes, 80 and 443 by default |
+| Ports | TCP connect check on allowed ports; new in SurfaceX, Guard only probed 443 | Yes, 80 and 443 by default |
 | Vulnerabilities | Nuclei with safe templates | Yes, opt-in, flagged for manual review |
+
+The original Guard pipeline was passive subdomain enumeration, DNS resolution
+with `shuffledns` + `dnsx`, an HTTP probe on port 443 with `httpx`, and Nuclei
+against the stored URLs. It did not scan ports. See
+[`ARCHITECTURE.md`](ARCHITECTURE.md#guard-reference-baseline) for the stored
+fields, caveats, and [extra post-MVP
+stages](ARCHITECTURE.md#extra-stages-and-integrations-post-mvp).
 
 ## How it works
 
@@ -160,6 +167,10 @@ Active scanning stages should always run from a machine you control, never from 
 - [ ] Dashboard with programs, jobs, and results
 - [ ] DNS, HTTP probing, and limited port checks
 - [ ] Opt-in vulnerability checks
+- [ ] DNS brute force with wildcard filtering
+- [ ] HTTP enrichment (favicon, headers, final URL, redirect chain)
+- [ ] c99 manual import
+- [ ] Telegram alerts (new or changed hosts and services)
 - [ ] Scheduled scans
 
 ## Responsible use

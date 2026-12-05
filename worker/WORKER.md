@@ -45,10 +45,21 @@ subfinder binary all use the same interface.
 | --- | --- |
 | `enum/guard_subfinder.py`, `guard_crtsh.py`, ... | `sources/<name>.py` (fetch only) |
 | `enum/guard_enum_all.py` | `sources/runner.py` + `stages/subdomains.py` |
-| `database/db.py` upserts | `client.py` -> `POST /worker/jobs/{id}/results` |
+| `database/db.py` upserts (`Subdomains`) | `client.py` -> `POST /worker/jobs/{id}/results` |
 | `config.py` | `config.py` (environment only) |
 | `log/logger.py` | stdlib `logging` to stdout |
-| `app.py`, `programs/`, `http/`, `ns/`, `nuclei/` | out of scope for now |
+| `ns/guard_ns*.py` | future DNS stage: `shuffledns` wildcard filter + `dnsx` A records; not TCP |
+| `http/guard_http*.py` | future HTTP stage: `httpx --ports 443`; stores tech, title, status, headers, url, final_url, favicon |
+| `database/db.py` models (`LiveSubdomains`, `http`) | future API tables |
+| `nuclei/guard_nuclei_all.py` | future vulnerability stage; reads stored HTTP URLs |
+| `app.py`, `programs/` | API/dashboard read models, not worker |
+| `guard.sh` | manual pipeline order; not ported |
+
+Guard has no port scanner: `--ports 443` is a single-port HTTP probe, and
+liveness is DNS, not TCP. The SurfaceX Ports stage is new. Guard's c99 manual
+JSON import, DNS brute force, and Telegram alerts are post-MVP extras, not v1
+worker scope. See `ARCHITECTURE.md#guard-reference-baseline` and
+`ARCHITECTURE.md#extra-stages-and-integrations-post-mvp`.
 
 Do not port the zsh/curl command wrappers. Use `requests` and Python
 `subprocess` (or a source-specific client) instead.
@@ -710,7 +721,10 @@ Keep each commit green. Run the full worker suite before each commit.
 
 ## 19. Out of scope for v1
 
-- DNS, HTTP probing, ports, and nuclei.
+- Core later stages: DNS, HTTP probing, ports, and nuclei.
+- Extra post-MVP stages and integrations: DNS brute force with wildcard
+  filtering, HTTP enrichment (favicon, headers, final URL, redirect chain),
+  c99 manual import, and Telegram alerts. See `ARCHITECTURE.md`.
 - The optional `crtsh_pg` source (needs the PostgreSQL client tools).
 - `--drain`, health waiting, and Windows Task Scheduler setup: these are a
   separate deployment milestone, not part of the source batch.

@@ -10,13 +10,22 @@ Subdomain discovery, end to end. A user creates a program with a scope, starts a
 
 ## Not in the MVP
 
-- DNS, HTTP probing, port checks, Nuclei
+- Core later stages: DNS, HTTP probing, port checks, Nuclei.
+  - Guard reference: DNS was `shuffledns` + `dnsx` A records; HTTP was
+    `httpx --ports 443`; there was no port scanner; Nuclei ran on stored HTTP
+    URLs.
+- Extra post-MVP stages and integrations: DNS brute force with wildcard
+  filtering, HTTP enrichment (favicon, headers, final URL, redirect chain),
+  c99 manual import, and Telegram alerts. See `ARCHITECTURE.md`.
 - Scheduled scans
-- Charts and notifications
+- Charts
 - Multi-user roles
 - Audit log beyond basic job fields
 
-Each of these is a separate small step after the MVP works.
+Each of these is a separate small step after the MVP works. The Guard pipeline
+and the extra stages are documented in
+[`ARCHITECTURE.md`](ARCHITECTURE.md#guard-reference-baseline) and
+[`Extra stages`](ARCHITECTURE.md#extra-stages-and-integrations-post-mvp).
 
 ---
 
@@ -128,7 +137,7 @@ Each of these is a separate small step after the MVP works.
 
 ## 5. Safety checklist
 
-- [ ] `.gitignore` in the root covers `.env`, `reference/`, `.venv/`, `node_modules/`, `.next/`
+- [ ] `.gitignore` in the root covers `.env`, `worker/reference/`, `.venv/`, `node_modules/`, `.next/`
 - [ ] No secrets committed (`WORKER_TOKEN`, database URL)
 - [ ] Scope is enforced in the API, never trusted from the worker
 - [ ] Worker runs on a machine you control
@@ -170,11 +179,11 @@ Set up this app on Neon.
 
 ## folder structure
 surfacex/
-  .gitignore                  # .env, .env.*, reference/, .venv/, node_modules/, .next/, __pycache__/
+  .gitignore                  # .env, .env.*, worker/reference/, .venv/, node_modules/, .next/, __pycache__/
   README.md
   docs/
     mvp-requirements.md
-  reference/                  # personal notes, not committed
+  worker/reference/Guard/     # old Guard code, read-only, not committed
 
   api/
     main.py                   # create app, middleware, include_router, /health

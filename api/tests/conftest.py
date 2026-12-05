@@ -74,6 +74,8 @@ def test_database_url() -> str:
     """The throwaway database URL, after checking it is not the real one."""
     url = os.environ.get("TEST_DATABASE_URL", "").strip()
     if not url:
+        url = _env_file_value(API_DIR / ".env.test", "TEST_DATABASE_URL") or ""
+    if not url:
         pytest.skip("TEST_DATABASE_URL not set")
 
     # db/settings.py reads api/.env; the repo root is checked too in case the

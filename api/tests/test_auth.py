@@ -22,6 +22,35 @@ def test_login_with_wrong_password(client, db) -> None:
     assert response.json() == {"detail": "invalid credentials"}
 
 
+def test_me_requires_login(anon_client, db) -> None:
+    response = anon_client.get("/auth/me")
+    assert response.status_code == 401
+    assert response.json() == {"detail": "admin login required"}
+
+
+def test_me_returns_the_admin_identity(admin, db) -> None:
+    response = admin.get("/auth/me")
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "username": ADMIN_USERNAME}
+
+
+def test_logout_clears_the_session(admin, db) -> None:
+    assert admin.get("/auth/me").status_code == 200
+
+    logout = admin.post("/auth/logout")
+    assert logout.status_code == 200
+    assert logout.json() == {"ok": True}
+
+    assert admin.get("/auth/me").status_code == 401
+    assert admin.get("/programs").status_code == 401
+
+
+def test_logout_is_safe_without_a_session(anon_client, db) -> None:
+    response = anon_client.post("/auth/logout")
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+
 def test_programs_require_login(anon_client, db) -> None:
     response = anon_client.get("/programs")
     assert response.status_code == 401

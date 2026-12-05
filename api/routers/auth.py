@@ -1,10 +1,10 @@
 """Dashboard login for the single admin user from the environment."""
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from schemas import LoginIn
 from services import rate_limit
-from services.auth import verify_credentials
+from services.auth import ADMIN_USERNAME, require_admin, verify_credentials
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -27,4 +27,17 @@ def login(payload: LoginIn, request: Request) -> dict:
     rate_limit.clear(key)
     request.session.clear()
     request.session["admin"] = True
+    return {"ok": True}
+
+
+@router.get("/me", dependencies=[Depends(require_admin)])
+def me() -> dict:
+    """Return the current dashboard identity, or 401 when logged out."""
+    return {"ok": True, "username": ADMIN_USERNAME}
+
+
+@router.post("/logout")
+def logout(request: Request) -> dict:
+    """Clear the dashboard session cookie. Safe to call when logged out."""
+    request.session.clear()
     return {"ok": True}

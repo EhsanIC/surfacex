@@ -1,18 +1,27 @@
-"""Worker endpoints: claim jobs, post results, report failures."""
+"""Worker endpoints: claim jobs, post results, report failures.
+
+Everything here lives under ``/worker/jobs`` and is default-deny: the router
+carries ``require_worker`` so a new route cannot forget the token check.
+"""
 
 import logging
 from typing import Any
 
 import psycopg
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from psycopg.types.json import Json
 
 from db import database_url
 from schemas import FailIn, ResultsIn
 from services import stuck_jobs
+from services.auth import require_worker
 from services.hostnames import clean_source, in_scope, normalize_hostname
 
-router = APIRouter(prefix="/jobs", tags=["worker"])
+router = APIRouter(
+    prefix="/worker/jobs",
+    tags=["worker"],
+    dependencies=[Depends(require_worker)],
+)
 
 logger = logging.getLogger(__name__)
 
@@ -142,18 +151,18 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
 
 @router.post("/{job_id}/fail")
 def fail_job(job_id: int, payload: FailIn) -> dict:
-    """Mark a running (or stuck pending) job as failed and store the error."""
+    """Mark a running job as failed. Finished jobs cannot be overwritten."""
     with psycopg.connect(database_url()) as conn, conn.cursor() as cur:
         cur.execute(
             """
             UPDATE jobs
             SET status = 'failed', finished_at = now(), error = %s
-            WHERE id = %s AND status IN ('pending', 'running')
+            WHERE id = %s AND status = 'running'
             RETURNING id
             """,
             (payload.error[:2000], job_id),
         )
         row = cur.fetchone()
     if row is None:
-        raise HTTPException(status_code=404, detail="no pending/running job with that id")
+        raise HTTPException(status_code=404, detail="no running job with that id")
     return {"status": "failed", "id": job_id}

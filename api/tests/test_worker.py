@@ -40,18 +40,18 @@ def subdomains_for(db: psycopg.Connection, program_id: int) -> list[tuple[str, l
 
 
 def test_requests_without_token_are_rejected(client) -> None:
-    response = client.get("/jobs/next")
+    response = client.get("/worker/jobs/next")
     assert response.status_code == 401
     assert response.json() == {"detail": "invalid worker token"}
 
 
 def test_requests_with_wrong_token_are_rejected(client) -> None:
-    response = client.get("/jobs/next", headers={"x-worker-token": "nope"})
+    response = client.get("/worker/jobs/next", headers={"x-worker-token": "nope"})
     assert response.status_code == 401
 
 
 def test_next_job_returns_204_when_no_pending_job(client, auth, db) -> None:
-    response = client.get("/jobs/next", headers=auth)
+    response = client.get("/worker/jobs/next", headers=auth)
     assert response.status_code == 204
     assert response.content == b""
 
@@ -60,7 +60,7 @@ def test_next_job_claims_pending_job_once(client, auth, db) -> None:
     program_id = make_program(db)
     job_id = make_job(db, program_id)
 
-    response = client.get("/jobs/next", headers=auth)
+    response = client.get("/worker/jobs/next", headers=auth)
     assert response.status_code == 200
     body = response.json()
     assert body["id"] == job_id
@@ -76,7 +76,7 @@ def test_next_job_claims_pending_job_once(client, auth, db) -> None:
     assert started_at is not None
 
     # The job is no longer pending, so a second poll finds nothing.
-    assert client.get("/jobs/next", headers=auth).status_code == 204
+    assert client.get("/worker/jobs/next", headers=auth).status_code == 204
 
 
 def test_results_mixed_payload(client, auth, db) -> None:
@@ -96,7 +96,7 @@ def test_results_mixed_payload(client, auth, db) -> None:
         "raw": {"tool": "subfinder"},
     }
 
-    response = client.post(f"/jobs/{job_id}/results", headers=auth, json=payload)
+    response = client.post(f"/worker/jobs/{job_id}/results", headers=auth, json=payload)
     assert response.status_code == 200
     body = response.json()
     assert body == {
@@ -139,7 +139,7 @@ def test_results_rejects_job_that_is_still_pending(client, auth, db) -> None:
     job_id = make_job(db, program_id, status="pending")
 
     response = client.post(
-        f"/jobs/{job_id}/results",
+        f"/worker/jobs/{job_id}/results",
         headers=auth,
         json={"subdomains": [{"hostname": "www.example.com", "source": "subfinder"}]},
     )
@@ -150,7 +150,7 @@ def test_results_rejects_job_that_is_still_pending(client, auth, db) -> None:
 
 def test_results_unknown_job_returns_404(client, auth, db) -> None:
     response = client.post(
-        "/jobs/999999/results",
+        "/worker/jobs/999999/results",
         headers=auth,
         json={"subdomains": [{"hostname": "www.example.com", "source": "subfinder"}]},
     )
@@ -167,7 +167,7 @@ def test_second_scan_reports_only_updates(client, auth, db) -> None:
 
     first_job = make_job(db, program_id, status="running")
     first = client.post(
-        f"/jobs/{first_job}/results", headers=auth, json={"subdomains": hosts}
+        f"/worker/jobs/{first_job}/results", headers=auth, json={"subdomains": hosts}
     )
     assert first.status_code == 200
     assert first.json()["new"] == 2
@@ -180,7 +180,7 @@ def test_second_scan_reports_only_updates(client, auth, db) -> None:
 
     second_job = make_job(db, program_id, status="running")
     second = client.post(
-        f"/jobs/{second_job}/results",
+        f"/worker/jobs/{second_job}/results",
         headers=auth,
         json={
             "subdomains": [
@@ -222,7 +222,7 @@ def test_fail_job_stores_error(client, auth, db) -> None:
     job_id = make_job(db, program_id, status="running")
 
     response = client.post(
-        f"/jobs/{job_id}/fail", headers=auth, json={"error": "subfinder crashed"}
+        f"/worker/jobs/{job_id}/fail", headers=auth, json={"error": "subfinder crashed"}
     )
     assert response.status_code == 200
     assert response.json() == {"status": "failed", "id": job_id}
@@ -237,6 +237,38 @@ def test_fail_job_stores_error(client, auth, db) -> None:
 
 def test_fail_unknown_job_returns_404(client, auth, db) -> None:
     response = client.post(
-        "/jobs/999999/fail", headers=auth, json={"error": "nope"}
+        "/worker/jobs/999999/fail", headers=auth, json={"error": "nope"}
+    )
+    assert response.status_code == 404
+
+
+def test_results_rejects_a_done_job(client, auth, db) -> None:
+    program_id = make_program(db)
+    job_id = make_job(db, program_id, status="done")
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/results",
+        headers=auth,
+        json={"subdomains": [{"hostname": "www.example.com", "source": "subfinder"}]},
+    )
+    assert response.status_code == 409
+
+
+def test_fail_rejects_a_done_job(client, auth, db) -> None:
+    program_id = make_program(db)
+    job_id = make_job(db, program_id, status="done")
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/fail", headers=auth, json={"error": "late"}
+    )
+    assert response.status_code == 404
+
+
+def test_fail_rejects_a_pending_job(client, auth, db) -> None:
+    program_id = make_program(db)
+    job_id = make_job(db, program_id, status="pending")
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/fail", headers=auth, json={"error": "nope"}
     )
     assert response.status_code == 404

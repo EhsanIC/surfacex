@@ -1,6 +1,6 @@
 """Recover jobs whose worker died while they were running.
 
-There is no scheduler: every poll of ``GET /jobs/next`` first requeues (or,
+There is no scheduler: every poll of ``GET /worker/jobs/next`` first requeues (or,
 after too many attempts, fails) jobs that have been ``running`` for too long.
 That keeps recovery working on hosts that sleep when idle.
 """

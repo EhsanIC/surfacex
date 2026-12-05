@@ -91,7 +91,7 @@ def test_next_job_recovers_and_claims_a_stale_job(
     program_id = make_program(db)
     job_id = make_job(db, program_id, age_seconds=3600)
 
-    response = client.get("/jobs/next", headers=auth)
+    response = client.get("/worker/jobs/next", headers=auth)
 
     assert response.status_code == 200
     assert response.json()["id"] == job_id
@@ -110,7 +110,7 @@ def test_next_job_fails_an_exhausted_stale_job(client, auth, db, monkeypatch) ->
     program_id = make_program(db)
     job_id = make_job(db, program_id, attempts=1, age_seconds=3600)
 
-    response = client.get("/jobs/next", headers=auth)
+    response = client.get("/worker/jobs/next", headers=auth)
 
     assert response.status_code == 204
     status, error = db.execute(

@@ -174,7 +174,6 @@ export function ProgramDetail({ programId }: { programId: number }) {
           />
 
           <ProgramScopeForm
-            key={program.scope.join("\n")}
             programId={program.id}
             scope={program.scope}
             enabledStages={program.enabled_stages}

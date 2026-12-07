@@ -58,10 +58,12 @@ export function ProgramScopeForm({
     setSaving(true)
 
     try {
-      await apiFetch<Program>(`/programs/${programId}/scope`, {
+      const updated = await apiFetch<Program>(`/programs/${programId}/scope`, {
         method: "PUT",
         body: JSON.stringify({ domains }),
       })
+      // Show the normalized list the API stored (lowercase, no "*.").
+      setValue(toText(updated.scope))
       setSuccess("Scope updated.")
       await onUpdated()
     } catch (cause) {

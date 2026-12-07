@@ -16,6 +16,7 @@ def test_create_job_defaults_domain_and_stages(admin, db) -> None:
     assert response.status_code == 201
     body = response.json()
     assert body["program_id"] == program_id
+    assert body["program_name"] == "Acme"
     assert body["domain"] == "example.com"
     assert body["stages"] == ["subdomains"]
     assert body["status"] == "pending"
@@ -120,10 +121,12 @@ def test_list_and_get_job(admin, db) -> None:
     listing = admin.get("/jobs")
     assert listing.status_code == 200
     assert [job["id"] for job in listing.json()] == [job_id]
+    assert listing.json()[0]["program_name"] == "Acme"
 
     detail = admin.get(f"/jobs/{job_id}")
     assert detail.status_code == 200
     assert detail.json()["id"] == job_id
+    assert detail.json()["program_name"] == "Acme"
     assert detail.json()["found"] is None
 
 

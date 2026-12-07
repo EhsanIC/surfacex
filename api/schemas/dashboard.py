@@ -26,6 +26,7 @@ class JobIn(BaseModel):
 class JobOut(BaseModel):
     id: int
     program_id: int
+    program_name: str
     domain: str
     stages: list[str]
     status: str

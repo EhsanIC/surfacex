@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react"
 
-import { apiFetch, errorMessage } from "@/lib/api"
+import { errorMessage } from "@/lib/api"
+import { cachedApiFetch } from "@/lib/query-cache"
 import type { Job } from "@/lib/types"
 
 type UseJobsOptions = {
@@ -16,7 +17,7 @@ export function useJobs({ programId, limit = 50 }: UseJobsOptions = {}) {
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(
-    async (silent = false) => {
+    async (silent = false, force = false) => {
       if (!silent) {
         setLoading(true)
       }
@@ -28,7 +29,10 @@ export function useJobs({ programId, limit = 50 }: UseJobsOptions = {}) {
       }
 
       try {
-        const data = await apiFetch<Job[]>(`/jobs?${params.toString()}`)
+        const data = await cachedApiFetch<Job[]>(
+          `/jobs?${params.toString()}`,
+          { force }
+        )
         setJobs(data)
       } catch (cause) {
         setError(errorMessage(cause))
@@ -55,11 +59,17 @@ export function useJobs({ programId, limit = 50 }: UseJobsOptions = {}) {
     }
 
     const timer = window.setInterval(() => {
-      void load(true)
+      // Polling must see new rows, so it bypasses the cache.
+      void load(true, true)
     }, 4000)
 
     return () => window.clearInterval(timer)
   }, [hasActiveJobs, load])
 
-  return { jobs, hasActiveJobs, loading, error, reload: load }
+  const reload = useCallback(
+    (silent = false) => load(silent, true),
+    [load]
+  )
+
+  return { jobs, hasActiveJobs, loading, error, reload }
 }

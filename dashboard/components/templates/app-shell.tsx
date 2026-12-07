@@ -39,6 +39,7 @@ import {
 } from "@/components/atoms/sidebar"
 import { Spinner } from "@/components/atoms/spinner"
 import { ApiError, apiFetch, errorMessage } from "@/lib/api"
+import { clearQueryCache } from "@/lib/query-cache"
 import type { Me } from "@/lib/types"
 
 const navigation = [
@@ -112,6 +113,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     } catch {
       // Clearing the local view is still the right move if the API is down.
     } finally {
+      clearQueryCache()
       router.replace("/login")
       router.refresh()
     }

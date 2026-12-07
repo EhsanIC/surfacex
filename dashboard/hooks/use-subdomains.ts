@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react"
 
-import { apiFetch, errorMessage } from "@/lib/api"
+import { errorMessage } from "@/lib/api"
+import { cachedApiFetch } from "@/lib/query-cache"
 import type { Subdomain } from "@/lib/types"
 
 type UseSubdomainsOptions = {
@@ -25,7 +26,7 @@ export function useSubdomains({
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(
-    async (silent = false) => {
+    async (silent = false, force = false) => {
       if (!silent) {
         setLoading(true)
       }
@@ -40,8 +41,9 @@ export function useSubdomains({
       }
 
       try {
-        const data = await apiFetch<Subdomain[]>(
-          `/programs/${programId}/subdomains?${params.toString()}`
+        const data = await cachedApiFetch<Subdomain[]>(
+          `/programs/${programId}/subdomains?${params.toString()}`,
+          { force }
         )
         setSubdomains(data)
       } catch (cause) {
@@ -65,11 +67,16 @@ export function useSubdomains({
     }
 
     const timer = window.setInterval(() => {
-      void load(true)
+      void load(true, true)
     }, refreshInterval)
 
     return () => window.clearInterval(timer)
   }, [load, refreshInterval])
 
-  return { subdomains, loading, error, reload: load }
+  const reload = useCallback(
+    (silent = false) => load(silent, true),
+    [load]
+  )
+
+  return { subdomains, loading, error, reload }
 }

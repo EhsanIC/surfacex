@@ -8,15 +8,9 @@ import { PageHeader } from "@/components/molecules/page-header"
 import { StatCard } from "@/components/molecules/stat-card"
 import { JobsTable } from "@/components/organisms/jobs-table"
 import { useJobs } from "@/hooks/use-jobs"
-import { usePrograms } from "@/hooks/use-programs"
 
 export default function JobsPage() {
   const { jobs, loading, error, reload } = useJobs({ limit: 100 })
-  const { programs, loading: programsLoading } = usePrograms()
-
-  const programNames = Object.fromEntries(
-    programs.map((program) => [program.id, program.name])
-  )
 
   const count = (status: string) =>
     jobs.filter((job) => job.status === status).length
@@ -48,11 +42,7 @@ export default function JobsPage() {
         <StatCard label="Failed" value={count("failed")} />
       </div>
 
-      <JobsTable
-        jobs={jobs}
-        programNames={programNames}
-        loading={loading || programsLoading}
-      />
+      <JobsTable jobs={jobs} loading={loading} />
     </div>
   )
 }

@@ -125,11 +125,7 @@ export function ProgramDetail({ programId }: { programId: number }) {
               title="Latest jobs"
               description="The worker polls the API queue and posts results back here."
             />
-            <JobsTable
-              jobs={jobs}
-              programNames={{ [program.id]: program.name }}
-              loading={jobsLoading}
-            />
+            <JobsTable jobs={jobs} loading={jobsLoading} />
           </section>
 
           <section className="space-y-3">

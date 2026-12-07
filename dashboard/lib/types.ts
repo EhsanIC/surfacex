@@ -11,6 +11,7 @@ export type JobStatus = "pending" | "running" | "done" | "failed"
 export type Job = {
   id: number
   program_id: number
+  program_name: string
   domain: string
   stages: string[]
   status: JobStatus

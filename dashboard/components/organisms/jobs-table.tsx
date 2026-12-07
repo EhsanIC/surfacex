@@ -14,11 +14,10 @@ import type { Job } from "@/lib/types"
 
 type JobsTableProps = {
   jobs: Job[]
-  programNames: Record<number, string>
   loading: boolean
 }
 
-export function JobsTable({ jobs, programNames, loading }: JobsTableProps) {
+export function JobsTable({ jobs, loading }: JobsTableProps) {
   if (loading) {
     return (
       <div className="space-y-2">
@@ -57,7 +56,7 @@ export function JobsTable({ jobs, programNames, loading }: JobsTableProps) {
           <TableRow key={job.id}>
             <TableCell className="font-medium">#{job.id}</TableCell>
             <TableCell className="whitespace-nowrap">
-              {programNames[job.program_id] ?? `#${job.program_id}`}
+              {job.program_name}
             </TableCell>
             <TableCell className="font-mono text-xs">{job.domain}</TableCell>
             <TableCell>

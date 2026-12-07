@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react"
 import {
   Globe2Icon,
   ListChecksIcon,
+  ListPlusIcon,
   LogOutIcon,
   ShieldCheckIcon,
 } from "lucide-react"
@@ -42,6 +43,7 @@ import type { Me } from "@/lib/types"
 
 const navigation = [
   { href: "/programs", label: "Programs", icon: Globe2Icon },
+  { href: "/queue", label: "Queue", icon: ListPlusIcon },
   { href: "/jobs", label: "Jobs", icon: ListChecksIcon },
 ]
 
@@ -57,6 +59,9 @@ function pageTitle(pathname: string): string {
   }
   if (pathname.startsWith("/programs")) {
     return "Programs"
+  }
+  if (pathname.startsWith("/queue")) {
+    return "Queue a scan"
   }
   if (pathname.startsWith("/jobs")) {
     return "Jobs"

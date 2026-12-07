@@ -16,6 +16,11 @@ const nextConfig: NextConfig = {
   },
   experimental: {
     agentFeedback: true,
+    // The dashboard is client-rendered behind a session gate, so pages are
+    // expected to block. Only validate segments that opt in with `instant`.
+    instantInsights: {
+      validationLevel: "manual-warning",
+    },
   },
   cacheComponents: true,
   partialPrefetching: true,

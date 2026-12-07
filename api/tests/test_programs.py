@@ -49,3 +49,95 @@ def test_programs_are_stored(admin, db) -> None:
         "SELECT name, scope, enabled_stages FROM programs"
     ).fetchone()
     assert row == ("Acme", ["example.com"], ["subdomains"])
+
+
+# --- scope editor ---------------------------------------------------------
+
+
+def make_program(admin, scope: list[str]) -> int:
+    response = admin.post("/programs", json={"name": "Acme", "scope": scope})
+    assert response.status_code == 201
+    return response.json()["id"]
+
+
+def test_replace_scope_normalizes_and_preserves_order(admin, db) -> None:
+    program_id = make_program(admin, ["example.com"])
+
+    response = admin.put(
+        f"/programs/{program_id}/scope",
+        json={"domains": ["B.example.com.", "*.api.example.com", "a.test"]},
+    )
+    assert response.status_code == 200
+    assert response.json()["scope"] == [
+        "b.example.com",
+        "api.example.com",
+        "a.test",
+    ]
+
+
+def test_replace_scope_can_remove_a_domain(admin, db) -> None:
+    program_id = make_program(admin, ["example.com", "example.org"])
+
+    response = admin.put(
+        f"/programs/{program_id}/scope",
+        json={"domains": ["example.org"]},
+    )
+    assert response.status_code == 200
+    assert response.json()["scope"] == ["example.org"]
+
+    stored = db.execute(
+        "SELECT scope FROM programs WHERE id = %s", (program_id,)
+    ).fetchone()
+    assert stored == (["example.org"],)
+
+
+def test_replace_scope_dedupes_and_ignores_blank_lines(admin, db) -> None:
+    program_id = make_program(admin, ["example.com"])
+
+    response = admin.put(
+        f"/programs/{program_id}/scope",
+        json={"domains": ["example.com", " EXAMPLE.com ", "", "   "]},
+    )
+    assert response.status_code == 200
+    assert response.json()["scope"] == ["example.com"]
+
+
+def test_replace_scope_rejects_invalid_domains(admin, db) -> None:
+    program_id = make_program(admin, ["example.com"])
+
+    response = admin.put(
+        f"/programs/{program_id}/scope",
+        json={"domains": ["example.com", "not a host"]},
+    )
+    assert response.status_code == 400
+    assert response.json() == {"detail": "invalid domain(s): not a host"}
+
+
+def test_replace_scope_rejects_empty_and_blank_lists(admin, db) -> None:
+    program_id = make_program(admin, ["example.com"])
+
+    empty = admin.put(f"/programs/{program_id}/scope", json={"domains": []})
+    assert empty.status_code == 422
+
+    blank = admin.put(
+        f"/programs/{program_id}/scope", json={"domains": ["", "  "]}
+    )
+    assert blank.status_code == 400
+    assert blank.json() == {
+        "detail": "scope must contain at least one valid domain"
+    }
+
+
+def test_replace_scope_unknown_program(admin, db) -> None:
+    response = admin.put(
+        "/programs/999999/scope", json={"domains": ["example.com"]}
+    )
+    assert response.status_code == 404
+    assert response.json() == {"detail": "program not found"}
+
+
+def test_replace_scope_requires_login(anon_client, db) -> None:
+    response = anon_client.put(
+        "/programs/1/scope", json={"domains": ["example.com"]}
+    )
+    assert response.status_code == 401

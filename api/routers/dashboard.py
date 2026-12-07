@@ -9,7 +9,14 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from db import connection
-from schemas import JobIn, JobOut, ProgramIn, ProgramOut, SubdomainOut
+from schemas import (
+    JobIn,
+    JobOut,
+    ProgramIn,
+    ProgramOut,
+    ProgramScopeIn,
+    SubdomainOut,
+)
 from services.auth import require_admin
 from services.hostnames import in_scope, normalize_hostname, normalize_scope
 
@@ -118,6 +125,48 @@ def create_program(payload: ProgramIn) -> dict:
             (name, scope),
         )
         row = cur.fetchone()
+    return _program(row)
+
+
+@router.put("/programs/{program_id}/scope", response_model=ProgramOut)
+def replace_program_scope(program_id: int, payload: ProgramScopeIn) -> dict:
+    """Replace a program's scope from the editable list on its page.
+
+    Order is preserved: ``scope[0]`` is the default domain when a job omits
+    one, so re-sorting the list would silently change that default.
+    """
+    entries = [entry.strip() for entry in payload.domains if entry.strip()]
+    invalid = sorted(
+        {entry for entry in entries if normalize_hostname(entry) is None}
+    )
+    if invalid:
+        shown = ", ".join(invalid[:10])
+        if len(invalid) > 10:
+            shown += f" (+{len(invalid) - 10} more)"
+        raise HTTPException(
+            status_code=400, detail=f"invalid domain(s): {shown}"
+        )
+
+    scope = normalize_scope(entries)
+    if not scope:
+        raise HTTPException(
+            status_code=400,
+            detail="scope must contain at least one valid domain",
+        )
+
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"""
+            UPDATE programs
+            SET scope = %s
+            WHERE id = %s
+            RETURNING {PROGRAM_COLUMNS}
+            """,
+            (scope, program_id),
+        )
+        row = cur.fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="program not found")
     return _program(row)
 
 

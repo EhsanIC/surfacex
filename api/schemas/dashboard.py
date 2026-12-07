@@ -18,6 +18,12 @@ class ProgramOut(BaseModel):
     created_at: datetime
 
 
+class ProgramScopeIn(BaseModel):
+    """Full scope replacement from the program page (one domain per line)."""
+
+    domains: list[str] = Field(min_length=1)
+
+
 class JobIn(BaseModel):
     program_id: int
     domain: str | None = None

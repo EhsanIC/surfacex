@@ -27,7 +27,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={cn("h-full", "antialiased", geistSans.variable, geistMono.variable, spaceGroteskHeading.variable)}
+      className={cn("dark", "h-full", "antialiased", geistSans.variable, geistMono.variable, spaceGroteskHeading.variable)}
+      style={{ colorScheme: "dark" }}
     >
       <body className="min-h-full flex flex-col">{children}</body>
     </html>

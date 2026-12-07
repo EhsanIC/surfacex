@@ -39,6 +39,10 @@ export function StartScanForm({
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
 
+  // If the selected domain is removed from the scope, fall back to the first
+  // remaining one instead of submitting an out-of-scope value.
+  const selected = scope.includes(domain) ? domain : (scope[0] ?? "")
+
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError(null)
@@ -50,7 +54,7 @@ export function StartScanForm({
         method: "POST",
         body: JSON.stringify({
           program_id: programId,
-          domain: domain || undefined,
+          domain: selected || undefined,
         }),
       })
       setSuccess("Scan queued. The worker will pick it up from the queue.")
@@ -83,7 +87,7 @@ export function StartScanForm({
               <FieldLabel htmlFor="scan-domain">Domain</FieldLabel>
               <Select
                 id="scan-domain"
-                value={domain}
+                value={selected}
                 onChange={(event) => setDomain(event.target.value)}
                 disabled={scope.length === 0}
               >

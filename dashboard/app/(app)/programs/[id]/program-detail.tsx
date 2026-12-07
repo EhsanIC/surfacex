@@ -5,21 +5,14 @@ import { useState } from "react"
 import { ArrowLeftIcon, RefreshCwIcon, SparklesIcon } from "lucide-react"
 
 import { Button, buttonVariants } from "@/components/atoms/button"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/atoms/card"
 import { Skeleton } from "@/components/atoms/skeleton"
 import { EmptyState } from "@/components/molecules/empty-state"
 import { FormMessage } from "@/components/molecules/form-message"
 import { PageHeader } from "@/components/molecules/page-header"
 import { Pagination } from "@/components/molecules/pagination"
 import { SectionHeader } from "@/components/molecules/section-header"
-import { TagList } from "@/components/molecules/tag-list"
 import { JobsTable } from "@/components/organisms/jobs-table"
+import { ProgramScopeForm } from "@/components/organisms/program-scope-form"
 import { StartScanForm } from "@/components/organisms/start-scan-form"
 import { SubdomainsTable } from "@/components/organisms/subdomains-table"
 import { useJobs } from "@/hooks/use-jobs"
@@ -34,6 +27,7 @@ export function ProgramDetail({ programId }: { programId: number }) {
     programs,
     loading: programsLoading,
     error: programsError,
+    reload: reloadPrograms,
   } = usePrograms()
   const {
     jobs,
@@ -179,23 +173,13 @@ export function ProgramDetail({ programId }: { programId: number }) {
             onStarted={refreshAll}
           />
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Scope</CardTitle>
-              <CardDescription>
-                The API rejects results outside these domains.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <TagList values={program.scope} />
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-muted-foreground">
-                  Enabled stages
-                </p>
-                <TagList values={program.enabled_stages} />
-              </div>
-            </CardContent>
-          </Card>
+          <ProgramScopeForm
+            key={program.scope.join("\n")}
+            programId={program.id}
+            scope={program.scope}
+            enabledStages={program.enabled_stages}
+            onUpdated={reloadPrograms}
+          />
         </div>
       </div>
     </div>

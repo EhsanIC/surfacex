@@ -22,6 +22,13 @@ def test_login_with_wrong_password(client, db) -> None:
     assert response.json() == {"detail": "invalid credentials"}
 
 
+def test_health_reports_request_timing(anon_client) -> None:
+    response = anon_client.get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+    assert float(response.headers["x-process-time-ms"]) >= 0
+
+
 def test_me_requires_login(anon_client, db) -> None:
     response = anon_client.get("/auth/me")
     assert response.status_code == 401

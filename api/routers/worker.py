@@ -7,11 +7,10 @@ carries ``require_worker`` so a new route cannot forget the token check.
 import logging
 from typing import Any
 
-import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Response
 from psycopg.types.json import Json
 
-from db import database_url
+from db import connection
 from schemas import FailIn, ResultsIn
 from services import stuck_jobs
 from services.auth import require_worker
@@ -43,12 +42,13 @@ def next_job() -> Any:
         AND p.id = j.program_id
         RETURNING j.id, j.program_id, j.domain, j.stages, p.scope
     """
-    with psycopg.connect(database_url()) as conn, conn.cursor() as cur:
-        # Recover jobs whose worker died before claiming, so this same poll can
-        # pick one up. Both statements share one transaction.
-        stuck_jobs.requeue_stuck(conn)
-        cur.execute(claim_sql)
-        row = cur.fetchone()
+    with connection() as conn, conn.cursor() as cur:
+        with conn.transaction():
+            # Recover jobs whose worker died before claiming, so this same poll
+            # can pick one up. Both statements share one transaction.
+            stuck_jobs.requeue_stuck(conn)
+            cur.execute(claim_sql)
+            row = cur.fetchone()
     if row is None:
         return Response(status_code=204)
     job_id, program_id, domain, stages, scope = row
@@ -80,7 +80,7 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
         # found/dropped; log them so a noisy worker is still visible.
         logger.warning("job %s: ignored %d invalid hostname(s)", job_id, invalid)
 
-    with psycopg.connect(database_url()) as conn, conn.cursor() as cur:
+    with connection() as conn, conn.cursor() as cur:
         with conn.transaction():
             cur.execute(
                 """
@@ -161,7 +161,7 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
 @router.post("/{job_id}/fail")
 def fail_job(job_id: int, payload: FailIn) -> dict:
     """Mark a running job as failed. Finished jobs cannot be overwritten."""
-    with psycopg.connect(database_url()) as conn, conn.cursor() as cur:
+    with connection() as conn, conn.cursor() as cur:
         cur.execute(
             """
             UPDATE jobs

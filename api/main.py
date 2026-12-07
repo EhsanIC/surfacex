@@ -1,13 +1,35 @@
 """SurfaceX API: app assembly."""
 
+import logging
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
+from db import close_pool, open_pool
 from db.settings import setting
+from middleware.timing import TimingMiddleware
 from routers import auth, dashboard, worker
 
-app = FastAPI(title="SurfaceX API", version="0.1.0")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    """Open the shared DB pool once, close it on shutdown."""
+    open_pool()
+    try:
+        yield
+    finally:
+        close_pool()
+
+
+app = FastAPI(title="SurfaceX API", version="0.1.0", lifespan=lifespan)
 
 _secure_cookie = setting("SESSION_COOKIE_SECURE").strip().lower() in {
     "1",
@@ -30,6 +52,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.add_middleware(TimingMiddleware)
 
 # Worker and dashboard routers (default-deny at the router level).
 app.include_router(worker.router)

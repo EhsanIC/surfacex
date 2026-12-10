@@ -48,14 +48,30 @@ export function DnsSummaryCard({
           <p className="text-xs text-destructive">{error}</p>
         ) : summary ? (
           <>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 gap-3">
               <Stat label="Hosts" value={formatNumber(summary.total)} />
               <Stat label="Resolves" value={formatNumber(summary.resolved)} />
-              <Stat label="No record" value={formatNumber(summary.unresolved)} />
+              <Stat
+                label="No DNS record"
+                value={formatNumber(summary.unresolved)}
+              />
+              <Stat
+                label="Not checked"
+                value={formatNumber(summary.unchecked)}
+              />
             </div>
             <div className="space-y-1 text-xs text-muted-foreground">
               <div>
                 Last DNS job: {formatDate(summary.last_scan_at)}
+                {summary.last_scan_at ? (
+                  <span>
+                    {" "}
+                    ·{" "}
+                    {summary.last_error
+                      ? "Completed with warning"
+                      : "Completed"}
+                  </span>
+                ) : null}
               </div>
               <div>
                 Newly resolved: {formatNumber(summary.newly_resolved)} · No

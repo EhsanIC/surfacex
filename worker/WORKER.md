@@ -73,6 +73,8 @@ worker/
   logging_setup.py       # stdlib logging setup
   client.py              # API client with retry/backoff
   cleaning.py            # hostname cleaning, source merging, in_domain()
+  dnsx.py                # dnsx subprocess runner, JSONL parser, DnsxError
+  resolvers.txt          # default dnsx resolver list
   sources/
     __init__.py          # registry + build_sources()/enabled_sources()
     base.py              # Source protocol + FetchResult + SourceError
@@ -90,6 +92,7 @@ worker/
   stages/
     __init__.py          # SUPPORTED_STAGES
     subdomains.py        # run sources, merge, build the payload
+    dns.py               # resolve stored hosts, build the dns payload
   tests/
     test_cleaning.py
     test_http.py
@@ -105,6 +108,8 @@ worker/
     test_sources_registry.py
     test_runner.py
     test_subdomains_stage.py
+    test_dnsx.py
+    test_dns_stage.py
     test_client.py
     test_main.py
   requirements.txt       # requests
@@ -120,9 +125,12 @@ worker/
 3. Connection error, timeout, `429`, or `5xx` -> back off and retry.
 4. Job returned. Compare `job["stages"]` with `SUPPORTED_STAGES`.
 5. If no requested stage is supported -> `POST /worker/jobs/{id}/fail`.
-6. Run the supported stages (v1: `subdomains`). Unsupported requested stages
-   are listed under `raw.unsupported_stages`; the job still completes.
-7. Sources run one at a time, with `SOURCE_DELAY_SECONDS` between them.
+6. Run the single supported stage (`subdomains` or `dns`). Unsupported
+   requested stages are listed under `raw.unsupported_stages`; the job still
+   completes. For `dns`, fetch stored hostnames with
+   `GET /worker/jobs/{id}/hostnames` and resolve them; see 10b.
+7. For `subdomains`, sources run one at a time, with `SOURCE_DELAY_SECONDS`
+   between them.
    `SOURCE_TIMEOUT_SECONDS` is the timeout passed by the runner; each HTTP
    source caps it (for example 15s for light APIs, 30s for Wayback) and
    enforces a byte cap. Subfinder uses its own hard subprocess timeout.
@@ -144,6 +152,7 @@ Only these endpoints are used:
 | Method | Path | Success | Notes |
 | --- | --- | --- | --- |
 | `GET` | `/worker/jobs/next` | `200` job / `204` none | Auth header required |
+| `GET` | `/worker/jobs/{id}/hostnames` | `200` | Stored hostnames for a running DNS job; `409` if not running |
 | `POST` | `/worker/jobs/{id}/results` | `200` | `409` if job is not running |
 | `POST` | `/worker/jobs/{id}/fail` | `200` | `404` if job is not running |
 
@@ -633,6 +642,10 @@ Keep the formula when adding slower sources.
   suffix filtering, and request parameters/auth headers.
 - `test_subfinder.py` — exact argument list, injected runner, option-like
   domain rejection, timeout, non-zero exit, and missing binary.
+- `test_dnsx.py` — JSONL A/AAAA/CNAME parsing, string and list CNAMEs,
+  exact argument list (no `-d`/`-wd`), stdin, validation, and errors.
+- `test_dns_stage.py` — one entry per input host, resolved/unresolved counts,
+  and `DnsxError` producing an error summary with no entries.
 - `test_sources_registry.py` — registry order, unknown names, missing-key
   skips, and subfinder being opt-in only.
 - `test_runner.py` — sources run in order, never overlap, delay applied via the

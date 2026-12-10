@@ -68,6 +68,7 @@ class DnsSummaryOut(BaseModel):
     total: int
     resolved: int
     unresolved: int
+    unchecked: int
     newly_resolved: int | None = None
     no_longer_resolving: int | None = None
     last_scan_at: datetime | None = None

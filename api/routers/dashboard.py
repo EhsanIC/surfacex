@@ -360,13 +360,17 @@ def get_dns_summary(program_id: int) -> dict:
             """
             SELECT count(*),
                    count(*) FILTER (WHERE resolved),
+                   count(*) FILTER (
+                       WHERE dns_checked_at IS NOT NULL AND NOT resolved
+                   ),
+                   count(*) FILTER (WHERE dns_checked_at IS NULL),
                    max(last_resolved_at)
             FROM subdomains
             WHERE program_id = %s
             """,
             (program_id,),
         )
-        total, resolved, last_resolved_at = cur.fetchone()
+        total, resolved, unresolved, unchecked, last_resolved_at = cur.fetchone()
 
         cur.execute(
             """
@@ -389,7 +393,8 @@ def get_dns_summary(program_id: int) -> dict:
     return {
         "total": total,
         "resolved": resolved,
-        "unresolved": total - resolved,
+        "unresolved": unresolved,
+        "unchecked": unchecked,
         "newly_resolved": newly_resolved,
         "no_longer_resolving": no_longer_resolving,
         "last_scan_at": last_scan_at,

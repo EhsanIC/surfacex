@@ -75,7 +75,7 @@ export function StartScanForm({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Start a scan</CardTitle>
+        <CardTitle>Start subdomain discovery</CardTitle>
         <CardDescription>
           Queue subdomain discovery for one in-scope domain. DNS resolution is
           a separate job, queued from the Queue page.
@@ -114,7 +114,7 @@ export function StartScanForm({
                 disabled={submitting || scope.length === 0}
               >
                 {submitting ? <Spinner /> : <PlayIcon />}
-                {submitting ? "Queueing…" : "Queue scan"}
+                {submitting ? "Queueing…" : "Queue discovery"}
               </Button>
             </Field>
           </FieldGroup>

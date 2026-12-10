@@ -63,7 +63,8 @@ def test_dns_summary_counts_and_latest_deltas(admin, db) -> None:
     body = response.json()
     assert body["total"] == 3
     assert body["resolved"] == 1
-    assert body["unresolved"] == 2
+    assert body["unresolved"] == 1
+    assert body["unchecked"] == 1
     assert body["newly_resolved"] == 1
     assert body["no_longer_resolving"] == 2
     assert body["last_scan_at"] is not None

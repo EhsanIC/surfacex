@@ -50,6 +50,7 @@ and the extra stages are documented in
 - finished_at
 - error
 - summary counts (found, new, updated, dropped)
+- DNS deltas (newly_resolved, no_longer_resolving)
 
 **subdomains**
 - id

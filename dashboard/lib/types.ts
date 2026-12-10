@@ -47,6 +47,7 @@ export type DnsSummary = {
   total: number
   resolved: number
   unresolved: number
+  unchecked: number
   newly_resolved: number | null
   no_longer_resolving: number | null
   last_scan_at: string | null

@@ -72,9 +72,19 @@ class TestParseDnsxOutput:
         assert records["www.example.com"].ips == ["2606:2800:220:1::1"]
         assert records["www.example.com"].resolved is True
 
-    def test_cname_only(self):
+    def test_cname_only_as_a_list(self):
         records, _ = parse_dnsx_output(
             line(host="www.example.com", cname=["example.com"])
+        )
+
+        record = records["www.example.com"]
+        assert record.cname == "example.com"
+        assert record.ips == []
+        assert record.resolved is True
+
+    def test_cname_as_a_string(self):
+        records, _ = parse_dnsx_output(
+            line(host="www.example.com", cname="example.com")
         )
 
         record = records["www.example.com"]

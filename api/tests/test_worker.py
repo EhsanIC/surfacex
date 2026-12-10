@@ -478,6 +478,13 @@ def test_hostnames_unknown_job_returns_404(client, auth, db) -> None:
     assert response.json() == {"detail": "job not found"}
 
 
+def test_hostnames_requires_the_worker_token(client) -> None:
+    response = client.get("/worker/jobs/1/hostnames")
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "invalid worker token"}
+
+
 def test_dns_results_mark_a_host_resolved(client, auth, db) -> None:
     program_id = make_program(db, stages=("subdomains", "dns"))
     job_id = make_job(db, program_id, status="running", stages=("dns",))
@@ -525,6 +532,46 @@ def test_dns_results_mark_a_host_resolved(client, auth, db) -> None:
     ).fetchone()
     assert status == "done"
     assert (newly_resolved, no_longer_resolving) == (1, 0)
+
+    # A DNS-only job must not fill in discovery counters.
+    found, new, updated, dropped = db.execute(
+        "SELECT found, new, updated, dropped FROM jobs WHERE id = %s",
+        (job_id,),
+    ).fetchone()
+    assert (found, new, updated, dropped) == (None, None, None, None)
+
+
+def test_resolved_dns_result_does_not_touch_last_seen(client, auth, db) -> None:
+    program_id = make_program(db, stages=("subdomains", "dns"))
+    job_id = make_job(db, program_id, status="running", stages=("dns",))
+    seed_subdomain(db, program_id, "www.example.com")
+    last_seen = db.execute(
+        "SELECT last_seen FROM subdomains "
+        "WHERE program_id = %s AND hostname = %s",
+        (program_id, "www.example.com"),
+    ).fetchone()[0]
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/results",
+        headers=auth,
+        json={
+            "dns": [
+                {
+                    "hostname": "www.example.com",
+                    "resolved": True,
+                    "ips": ["1.2.3.4"],
+                }
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    stored_last_seen = db.execute(
+        "SELECT last_seen FROM subdomains "
+        "WHERE program_id = %s AND hostname = %s",
+        (program_id, "www.example.com"),
+    ).fetchone()[0]
+    assert stored_last_seen == last_seen
 
 
 def test_unresolved_dns_result_preserves_the_old_answer(client, auth, db) -> None:
@@ -738,12 +785,12 @@ def test_dns_results_are_idempotent(client, auth, db) -> None:
         == 200
     )
     second_job = make_job(db, program_id, status="running", stages=("dns",))
-    assert (
-        client.post(
-            f"/worker/jobs/{second_job}/results", headers=auth, json=payload
-        ).status_code
-        == 200
+    second = client.post(
+        f"/worker/jobs/{second_job}/results", headers=auth, json=payload
     )
+    assert second.status_code == 200
+    assert second.json()["newly_resolved"] == 0
+    assert second.json()["no_longer_resolving"] == 0
 
     count, stored_first_seen, stored_last_seen = db.execute(
         "SELECT count(*), min(first_seen), min(last_seen) FROM subdomains "

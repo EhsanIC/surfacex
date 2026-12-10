@@ -162,6 +162,8 @@ worker/
   config.py        # env + worker/.env, API_URL validation
   client.py        # /worker/jobs calls with retries and backoff
   cleaning.py      # normalize, dedupe, merge sources per host
+  dnsx.py          # dnsx subprocess runner and JSONL parser
+  resolvers.txt    # default dnsx resolver list
   sources/
     base.py             # Source protocol, FetchResult, SourceResult
     http.py             # shared retry, timeout, User-Agent, byte cap
@@ -178,6 +180,7 @@ worker/
     __init__.py         # registry: adding a source is one file + one entry
   stages/
     subdomains.py  # run sources, merge, build the results payload
+    dns.py         # resolve stored hosts, build the DNS results payload
 ```
 
 A source only fetches. The stage merges. The client posts to

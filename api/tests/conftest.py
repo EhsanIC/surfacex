@@ -1,9 +1,10 @@
 """Shared fixtures for the SurfaceX API test suite.
 
 The worker tests run against a real Postgres database named by
-``TEST_DATABASE_URL`` and TRUNCATE its tables before every test, so that URL
-must point at a throwaway database. The suite refuses to run if it looks like
-the real database configured in ``.env``.
+``TEST_DATABASE_URL``. Pending migrations are applied to it before the app
+starts, and its tables are TRUNCATE'd before every test, so that URL must
+point at a throwaway database. The suite refuses to run if it looks like the
+real database configured in ``.env``.
 """
 
 import os
@@ -109,9 +110,23 @@ def _configure_env(test_database_url: str) -> None:
 
 
 @pytest.fixture(scope="session")
-def client(test_database_url: str):
+def migrated_database(test_database_url: str) -> str:
+    """Apply pending migrations before the app or any test touches the DB.
+
+    ``python db/migrate.py`` targets DATABASE_URL, so a throwaway test
+    database can silently keep an old schema (for example the pre-0007
+    one-active-job-per-domain index). Migrating it here keeps tests honest.
+    """
+    from db.migrate import apply_migrations
+
+    apply_migrations(test_database_url)
+    return test_database_url
+
+
+@pytest.fixture(scope="session")
+def client(migrated_database: str):
     """TestClient for the app, with settings pinned to the test database."""
-    _configure_env(test_database_url)
+    _configure_env(migrated_database)
 
     from fastapi.testclient import TestClient
 
@@ -122,9 +137,9 @@ def client(test_database_url: str):
 
 
 @pytest.fixture(scope="session")
-def anon_client(test_database_url: str):
+def anon_client(migrated_database: str):
     """A separate client with no session cookie, for auth checks."""
-    _configure_env(test_database_url)
+    _configure_env(migrated_database)
 
     from fastapi.testclient import TestClient
 
@@ -152,11 +167,11 @@ def auth() -> dict[str, str]:
 
 
 @pytest.fixture()
-def db(test_database_url: str):
+def db(migrated_database: str):
     """Autocommit connection with empty programs/jobs/subdomains tables."""
     import psycopg
 
-    conn = psycopg.connect(test_database_url, autocommit=True)
+    conn = psycopg.connect(migrated_database, autocommit=True)
     conn.execute("TRUNCATE subdomains, jobs, programs RESTART IDENTITY CASCADE")
     yield conn
     conn.close()

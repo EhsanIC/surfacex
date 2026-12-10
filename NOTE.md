@@ -27,3 +27,6 @@ Check	What it tells you	Tool
 DNS resolves	The name exists and points somewhere	dnsx / shuffledns
 Port open	The IP answers on that port (e.g. 443)	naabu, nmap
 HTTP responds	A web service is running	httpx
+
+ ~/.bun/bin/bun install -g --trust @opencode/cli
+ C:\Users\NvDAdmin\.bun\bin\opencode

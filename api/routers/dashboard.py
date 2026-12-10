@@ -6,7 +6,7 @@ in ``worker.py`` and never share these paths.
 """
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from db import connection
 from schemas import (
@@ -315,6 +315,38 @@ def get_job(job_id: int) -> dict:
     if row is None:
         raise HTTPException(status_code=404, detail="job not found")
     return _job(row)
+
+
+@router.delete("/jobs/{job_id}", status_code=204)
+def delete_job(job_id: int) -> Response:
+    """Remove a pending job before the worker claims it.
+
+    The DELETE only matches pending rows, so a job claimed between the
+    dashboard render and this request is left running and reported as 409.
+    Finished jobs are kept: subdomains.first_seen_job_id references them for
+    the "new since last scan" calculation.
+    """
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            DELETE FROM jobs
+            WHERE id = %s AND status = 'pending'
+            RETURNING id
+            """,
+            (job_id,),
+        )
+        if cur.fetchone() is not None:
+            return Response(status_code=204)
+
+        cur.execute("SELECT status FROM jobs WHERE id = %s", (job_id,))
+        row = cur.fetchone()
+
+    if row is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    raise HTTPException(
+        status_code=409,
+        detail=f"only pending jobs can be removed (job is {row[0]})",
+    )
 
 
 # --- subdomains -----------------------------------------------------------

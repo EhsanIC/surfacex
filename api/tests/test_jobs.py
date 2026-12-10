@@ -193,3 +193,56 @@ def test_get_unknown_job(admin, db) -> None:
     response = admin.get("/jobs/999999")
     assert response.status_code == 404
     assert response.json() == {"detail": "job not found"}
+
+
+def test_delete_a_pending_job(admin, db) -> None:
+    program_id = make_program(admin)
+    job_id = admin.post("/jobs", json={"program_id": program_id}).json()["id"]
+
+    response = admin.delete(f"/jobs/{job_id}")
+    assert response.status_code == 204
+    assert response.content == b""
+    assert admin.get(f"/jobs/{job_id}").status_code == 404
+    assert admin.get("/jobs").json() == []
+
+    # Deleting frees the active-job slot for the same domain and stage.
+    again = admin.post("/jobs", json={"program_id": program_id})
+    assert again.status_code == 201
+
+
+def test_delete_rejects_a_running_job(admin, db) -> None:
+    program_id = make_program(admin)
+    job_id = admin.post("/jobs", json={"program_id": program_id}).json()["id"]
+    db.execute(
+        "UPDATE jobs SET status = 'running', started_at = now() WHERE id = %s",
+        (job_id,),
+    )
+
+    response = admin.delete(f"/jobs/{job_id}")
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "only pending jobs can be removed (job is running)"
+    }
+    assert admin.get(f"/jobs/{job_id}").json()["status"] == "running"
+
+
+def test_delete_rejects_a_finished_job(admin, db) -> None:
+    program_id = make_program(admin)
+    job_id = admin.post("/jobs", json={"program_id": program_id}).json()["id"]
+    db.execute(
+        "UPDATE jobs SET status = 'done', finished_at = now() WHERE id = %s",
+        (job_id,),
+    )
+
+    response = admin.delete(f"/jobs/{job_id}")
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "only pending jobs can be removed (job is done)"
+    }
+    assert admin.get(f"/jobs/{job_id}").status_code == 200
+
+
+def test_delete_rejects_an_unknown_job(admin, db) -> None:
+    response = admin.delete("/jobs/999999")
+    assert response.status_code == 404
+    assert response.json() == {"detail": "job not found"}

@@ -723,7 +723,7 @@ export function QueueBoard({
               return (
                 <div
                   key={row.key}
-                  className="space-y-2 border-t pt-2 first:border-t-0 first:pt-0"
+                  className="flex items-center justify-between gap-3 border-t py-2 first:border-t-0 first:pt-0"
                 >
                   <div className="min-w-0">
                     <div className="truncate text-xs font-medium">
@@ -733,7 +733,7 @@ export function QueueBoard({
                       {row.program.name}
                     </div>
                   </div>
-                  <div className="flex flex-wrap gap-1">
+                  <div className="flex shrink-0 flex-wrap justify-end gap-1">
                     {ready.map((stage) => {
                       const stageKey = `${row.key}:${stage}`
                       return (

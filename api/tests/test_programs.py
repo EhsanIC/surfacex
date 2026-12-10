@@ -17,7 +17,7 @@ def test_create_program_normalizes_scope(admin, db) -> None:
     assert body["id"] > 0
     assert body["name"] == "Acme"
     assert body["scope"] == ["example.com", "api.example.com"]
-    assert body["enabled_stages"] == ["subdomains", "dns"]
+    assert body["enabled_stages"] == ["subdomains", "dns", "http"]
     assert body["created_at"]
 
 
@@ -48,7 +48,11 @@ def test_programs_are_stored(admin, db) -> None:
     row = db.execute(
         "SELECT name, scope, enabled_stages FROM programs"
     ).fetchone()
-    assert row == ("Acme", ["example.com"], ["subdomains", "dns"])
+    assert row == (
+        "Acme",
+        ["example.com"],
+        ["subdomains", "dns", "http"],
+    )
 
 
 # --- scope editor ---------------------------------------------------------

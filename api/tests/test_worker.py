@@ -468,7 +468,7 @@ def test_hostnames_rejects_a_discovery_job(client, auth, db) -> None:
     response = client.get(f"/worker/jobs/{job_id}/hostnames", headers=auth)
 
     assert response.status_code == 409
-    assert "dns stage" in response.json()["detail"]
+    assert "dns or http" in response.json()["detail"]
 
 
 def test_hostnames_unknown_job_returns_404(client, auth, db) -> None:

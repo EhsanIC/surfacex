@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from db import connection
 from schemas import (
     DnsSummaryOut,
+    HttpServiceOut,
     JobIn,
     JobOut,
     ProgramIn,
@@ -193,7 +194,7 @@ def replace_program_scope(program_id: int, payload: ProgramScopeIn) -> dict:
 
 # --- jobs -----------------------------------------------------------------
 
-SUPPORTED_STAGES = {"subdomains", "dns"}
+SUPPORTED_STAGES = {"subdomains", "dns", "http"}
 
 
 def _validate_stage(stage: str, enabled: list[str]) -> list[str]:
@@ -375,6 +376,74 @@ def list_subdomains(
         cur.execute(SUBDOMAIN_SQL, (program_id, program_id, new, limit, offset))
         rows = cur.fetchall()
     return [dict(zip(SUBDOMAIN_KEYS, row)) for row in rows]
+
+
+# --- HTTP services --------------------------------------------------------
+
+HTTP_SERVICE_COLUMNS = """
+    id, hostname, port, scheme, url, final_url, status_code, title, tech,
+    headers, favicon, body_hash, wildcard, stale, first_seen, last_seen,
+    last_checked_at
+"""
+HTTP_SERVICE_KEYS = [
+    "id",
+    "hostname",
+    "port",
+    "scheme",
+    "url",
+    "final_url",
+    "status_code",
+    "title",
+    "tech",
+    "headers",
+    "favicon",
+    "body_hash",
+    "wildcard",
+    "stale",
+    "first_seen",
+    "last_seen",
+    "last_checked_at",
+]
+
+
+@router.get(
+    "/programs/{program_id}/http",
+    response_model=list[HttpServiceOut],
+)
+def list_http_services(
+    program_id: int,
+    stale: bool | None = Query(
+        default=None,
+        description="Filter to live (false) or stale (true) services",
+    ),
+    limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    offset: int = Query(default=0, ge=0),
+) -> list[dict]:
+    """Stored web services for a program, newest check first."""
+    where = ""
+    params: list = [program_id]
+    if stale is not None:
+        where = "AND stale = %s"
+        params.append(stale)
+    params.extend([limit, offset])
+
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM programs WHERE id = %s", (program_id,))
+        if cur.fetchone() is None:
+            raise HTTPException(status_code=404, detail="program not found")
+
+        cur.execute(
+            f"""
+            SELECT {HTTP_SERVICE_COLUMNS}
+            FROM http_services
+            WHERE program_id = %s {where}
+            ORDER BY hostname, port
+            LIMIT %s OFFSET %s
+            """,
+            params,
+        )
+        rows = cur.fetchall()
+    return [dict(zip(HTTP_SERVICE_KEYS, row)) for row in rows]
 
 
 # --- DNS summary ----------------------------------------------------------

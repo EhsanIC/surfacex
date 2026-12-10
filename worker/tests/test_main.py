@@ -52,6 +52,13 @@ def settings(**overrides):
         "dnsx_retry": 2,
         "dnsx_resolvers": "/tmp/resolvers.txt",
         "dnsx_timeout": 30.0,
+        "httpx_bin": "httpx",
+        "httpx_ports": [80, 443],
+        "httpx_threads": 50,
+        "httpx_rate_limit": 150,
+        "httpx_timeout": 10,
+        "httpx_max_runtime": 1800.0,
+        "httpx_max_hosts": 5000,
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -83,6 +90,30 @@ def dns_error_payload():
         "stages_ran": ["dns"],
         "dns": [],
         "raw": {"dns": {"status": "error", "error": "dnsx exited 1"}},
+    }
+
+
+def http_payload():
+    return {
+        "stages_ran": ["http"],
+        "http": [
+            {
+                "hostname": "www.example.com",
+                "port": 443,
+                "scheme": "https",
+                "url": "https://www.example.com/",
+                "status_code": 200,
+            }
+        ],
+        "raw": {"http": {"status": "ok", "checked": 2, "responded": 1}},
+    }
+
+
+def http_error_payload():
+    return {
+        "stages_ran": ["http"],
+        "http": [],
+        "raw": {"http": {"status": "error", "error": "httpx exited 1"}},
     }
 
 
@@ -278,4 +309,64 @@ class TestDnsJob:
         )
 
         assert client.results == [(12, dns_error_payload())]
+        assert client.fails == []
+
+
+class TestHttpJob:
+    def test_http_job_fetches_hostnames_and_posts_results(self, monkeypatch):
+        calls = []
+
+        def fake_stage(domain, hostnames, runner, **kwargs):
+            calls.append((domain, hostnames, runner, kwargs))
+            return http_payload()
+
+        monkeypatch.setattr(main, "run_http_stage", fake_stage)
+        monkeypatch.setattr(main, "HttpxRunner", FakeRunner)
+        client = FakeClient(
+            [job(stages=["http"])],
+            hostnames=["www.example.com", "api.example.com"],
+        )
+        stop = lambda: False  # noqa: E731
+
+        main.run_forever(
+            client,
+            settings(),
+            [],
+            sleep=lambda _: None,
+            once=True,
+            should_stop=stop,
+        )
+
+        assert client.hostname_calls == [12]
+        domain, hostnames, runner, kwargs = calls[0]
+        assert domain == "example.com"
+        assert hostnames == ["www.example.com", "api.example.com"]
+        assert kwargs["should_stop"] is stop
+        assert runner.kwargs["binary"] == "httpx"
+        assert runner.kwargs["ports"] == [80, 443]
+        assert runner.kwargs["threads"] == 50
+        assert runner.kwargs["rate_limit"] == 150
+        assert runner.kwargs["timeout"] == 10
+        assert runner.kwargs["max_runtime"] == 1800.0
+        assert runner.kwargs["max_hosts"] == 5000
+        assert client.results == [(12, http_payload())]
+        assert client.fails == []
+
+    def test_http_error_still_completes_with_no_entries(self, monkeypatch):
+        def fake_stage(domain, hostnames, runner, **kwargs):
+            return http_error_payload()
+
+        monkeypatch.setattr(main, "run_http_stage", fake_stage)
+        monkeypatch.setattr(main, "HttpxRunner", FakeRunner)
+        client = FakeClient([job(stages=["http"])], hostnames=["www.example.com"])
+
+        main.run_forever(
+            client,
+            settings(),
+            [],
+            sleep=lambda _: None,
+            once=True,
+        )
+
+        assert client.results == [(12, http_error_payload())]
         assert client.fails == []

@@ -49,8 +49,8 @@ subfinder binary all use the same interface.
 | `config.py` | `config.py` (environment only) |
 | `log/logger.py` | stdlib `logging` to stdout |
 | `ns/guard_ns*.py` | `dnsx.py` + `stages/dns.py`: validated hostnames on stdin, `dnsx -auto-wildcard -json`; not TCP |
-| `http/guard_http*.py` | future HTTP stage: `httpx --ports 443`; stores tech, title, status, headers, url, final_url, favicon |
-| `database/db.py` models (`LiveSubdomains`, `http`) | future API tables |
+| `http/guard_http*.py` | `httpx_runner.py` + `stages/http.py`: probes 80/443 on DNS-resolved hosts; stores status, title, tech, headers, url, final_url, favicon, body hash |
+| `database/db.py` models (`LiveSubdomains`, `http`) | `http_services` keyed by host+port, with stale/wildcard flags |
 | `nuclei/guard_nuclei_all.py` | future vulnerability stage; reads stored HTTP URLs |
 | `app.py`, `programs/` | API/dashboard read models, not worker |
 | `guard.sh` | manual pipeline order; not ported |
@@ -74,6 +74,7 @@ worker/
   client.py              # API client with retry/backoff
   cleaning.py            # hostname cleaning, source merging, in_domain()
   dnsx.py                # dnsx subprocess runner, JSONL parser, DnsxError
+  httpx_runner.py        # httpx subprocess runner, JSONL parser, binary check
   resolvers.txt          # default dnsx resolver list
   sources/
     __init__.py          # registry + build_sources()/enabled_sources()
@@ -93,6 +94,7 @@ worker/
     __init__.py          # SUPPORTED_STAGES
     subdomains.py        # run sources, merge, build the payload
     dns.py               # resolve stored hosts, build the dns payload
+    http.py              # probe resolved hosts, build the http payload
   tests/
     test_cleaning.py
     test_http.py
@@ -110,6 +112,8 @@ worker/
     test_subdomains_stage.py
     test_dnsx.py
     test_dns_stage.py
+    test_httpx_runner.py
+    test_http_stage.py
     test_client.py
     test_main.py
   requirements.txt       # requests
@@ -125,7 +129,7 @@ worker/
 3. Connection error, timeout, `429`, or `5xx` -> back off and retry.
 4. Job returned. Compare `job["stages"]` with `SUPPORTED_STAGES`.
 5. If no requested stage is supported -> `POST /worker/jobs/{id}/fail`.
-6. Run the single supported stage (`subdomains` or `dns`). Unsupported
+6. Run the single supported stage (`subdomains`, `dns` or `http`). Unsupported
    requested stages are listed under `raw.unsupported_stages`; the job still
    completes. For `dns`, fetch stored hostnames with
    `GET /worker/jobs/{id}/hostnames` and resolve them; see 10b.
@@ -504,7 +508,7 @@ Define "valid hostname" explicitly:
 
 ## 10. Subdomain stage
 
-`stages/__init__.py` defines `SUPPORTED_STAGES = {"subdomains", "dns"}`. A job
+`stages/__init__.py` defines `SUPPORTED_STAGES = {"subdomains", "dns", "http"}`. A job
 runs exactly one of them; the queue chooses which.
 
 `stages/subdomains.py` should:
@@ -587,6 +591,13 @@ python main.py --once   # claim at most one job, then exit (manual testing)
 | `DNSX_RETRY` | `2` | dnsx retries per name |
 | `DNSX_TIMEOUT_SECONDS` | `120` | Hard dnsx subprocess timeout |
 | `DNSX_RESOLVERS_FILE` | `resolvers.txt` | Resolver list, relative to `worker/` by default |
+| `HTTPX_BIN` | `httpx` | ProjectDiscovery httpx; set a full path to avoid Python's `httpx` command |
+| `HTTPX_PORTS` | `80,443` | Comma-separated ports to probe |
+| `HTTPX_THREADS` | `50` | httpx worker threads |
+| `HTTPX_RATE_LIMIT` | `150` | httpx requests per second |
+| `HTTPX_TIMEOUT_SECONDS` | `10` | Per-request timeout |
+| `HTTPX_MAX_RUNTIME_SECONDS` | `1800` | Hard ceiling for one HTTP stage run |
+| `HTTPX_MAX_HOSTS` | `5000` | Hosts per run; extras are skipped and counted |
 | `CRTSH_BASE_URL` | `https://crt.sh` | Override for tests/failure drills |
 | `CRTSH_MAX_BYTES` | `20971520` | Abort larger crt.sh responses (20 MiB) |
 | `API_TIMEOUT_SECONDS` | `30` | API request timeout |

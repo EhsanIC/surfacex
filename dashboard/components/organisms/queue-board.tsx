@@ -23,11 +23,12 @@ type QueueRow = {
   domain: string
 }
 
-const STAGE_ORDER: JobStage[] = ["subdomains", "dns"]
+const STAGE_ORDER: JobStage[] = ["subdomains", "dns", "http"]
 
 const STAGE_LABELS: Record<JobStage, string> = {
   subdomains: "Discovery",
   dns: "DNS",
+  http: "HTTP",
 }
 
 type QueueBoardProps = {
@@ -117,7 +118,8 @@ function lastDoneJobFor(
 function hintFor(
   stages: JobStage[],
   lastDiscovery: Job | undefined,
-  lastDns: Job | undefined
+  lastDns: Job | undefined,
+  lastHttp: Job | undefined
 ): string {
   const parts: string[] = []
   if (stages.includes("subdomains")) {
@@ -136,6 +138,15 @@ function hintFor(
             lastDns.finished_at ?? lastDns.created_at
           )}`
         : "DNS not checked yet"
+    )
+  }
+  if (stages.includes("http")) {
+    parts.push(
+      lastHttp
+        ? `Last HTTP ${formatRelativeTime(
+            lastHttp.finished_at ?? lastHttp.created_at
+          )}`
+        : "HTTP not checked yet"
     )
   }
   return parts.length > 0
@@ -283,6 +294,10 @@ export function QueueBoard({
 
   const readyDns = selectedRows.filter((row) =>
     readyStagesFor(row.program, jobs, row.domain).includes("dns")
+  ).length
+
+  const readyHttp = selectedRows.filter((row) =>
+    readyStagesFor(row.program, jobs, row.domain).includes("http")
   ).length
 
   const pendingSelected = selectedRows.reduce(
@@ -697,6 +712,12 @@ export function QueueBoard({
                       domain,
                       "dns"
                     )
+                    const lastHttp = lastDoneJobFor(
+                      jobs,
+                      program.id,
+                      domain,
+                      "http"
+                    )
                     const canSelect =
                       isSelectableRow(program, jobs, domain)
 
@@ -734,7 +755,7 @@ export function QueueBoard({
                           suppressHydrationWarning
                           className="col-start-2 row-start-2 min-w-0 truncate text-xs text-muted-foreground md:col-auto md:row-auto"
                         >
-                          {hintFor(stages, lastDiscovery, lastDns)}
+                          {hintFor(stages, lastDiscovery, lastDns, lastHttp)}
                         </p>
 
                         <div className="col-start-3 row-start-1 flex flex-col items-end gap-0.5 text-right md:col-auto md:row-auto md:items-start md:text-left">
@@ -780,9 +801,9 @@ export function QueueBoard({
             {readyJobs === 1 ? "" : "s"} ready
           </h2>
           <p className="text-xs text-muted-foreground">
-            Discovery and DNS, two jobs per domain. Discovery is queued
-            first so DNS can resolve the new hosts. Domains with an active
-            job are skipped.
+            Discovery, DNS and HTTP run as separate jobs per domain. Discovery
+            is queued first so the others see the new hosts. Domains with an
+            active job are skipped.
           </p>
         </div>
 
@@ -898,10 +919,11 @@ export function QueueBoard({
               ? "Queueing…"
               : `Queue ${readyJobs} job${readyJobs === 1 ? "" : "s"}`}
           </Button>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             <Button
               variant="outline"
               size="lg"
+              className="px-2 text-xs"
               onClick={() =>
                 void queueRows(
                   selectedRows,
@@ -919,6 +941,7 @@ export function QueueBoard({
             <Button
               variant="outline"
               size="lg"
+              className="px-2 text-xs"
               onClick={() =>
                 void queueRows(
                   selectedRows,
@@ -932,6 +955,24 @@ export function QueueBoard({
               disabled={busy || cancelling || readyDns === 0}
             >
               DNS only
+            </Button>
+            <Button
+              variant="outline"
+              size="lg"
+              className="px-2 text-xs"
+              onClick={() =>
+                void queueRows(
+                  selectedRows,
+                  (row) =>
+                    readyStagesFor(row.program, jobs, row.domain).filter(
+                      (stage) => stage === "http"
+                    ),
+                  null
+                )
+              }
+              disabled={busy || cancelling || readyHttp === 0}
+            >
+              HTTP only
             </Button>
           </div>
           <Button

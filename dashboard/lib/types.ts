@@ -8,7 +8,7 @@ export type Program = {
 
 export type JobStatus = "pending" | "running" | "done" | "failed"
 
-export type JobStage = "subdomains" | "dns"
+export type JobStage = "subdomains" | "dns" | "http"
 
 export type Job = {
   id: number

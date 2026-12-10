@@ -37,12 +37,12 @@ SurfaceX runs five stages, and each one that touches the target is limited by de
 | --- | --- | --- | --- |
 | Subdomains | subdomain.center, Anubis, HackerTarget, Cert Spotter, Wayback, subfinder, crt.sh (optional Chaos/VirusTotal) | No, third-party sources only | On by default; sources configured per worker |
 | DNS | Resolve names and read records | DNS servers only | On by default, low query rate |
-| HTTP probing | Status, title, technology | Yes | One or two requests per host, low rate, short timeout |
+| HTTP probing | Status, title, technology, favicon, body hash | Yes | On by default; one or two requests per host on 80/443, low rate, short timeout |
 | Ports | TCP connect check | Yes | Ports 80 and 443 only; extra ports must be allowlisted per program |
 | Vulnerabilities | Nuclei with safe templates | Yes | Opt-in per program, safe templates only, findings flagged for manual review |
 
 - **Scope is enforced in the API.** A stage that touches the target never runs on anything not marked in scope.
-- **Stages are opt-in per program.** Subdomains and DNS can be default; HTTP, ports, and vulnerabilities are turned on deliberately.
+- **Stages are opt-in per program.** Subdomains, DNS and HTTP are on by default; ports and vulnerabilities are turned on deliberately.
 - **Limits live with the program.** Rate, request cap per host, and allowed ports are stored per program and sent to the worker with each job.
 - **Audit log.** Every scan records who started it, on what target, with which stages, and when.
 - **Active stages run from a machine you control,** never from CI or free sandboxes, and never as an open scanner for visitors of the demo.
@@ -267,7 +267,8 @@ Develop and test locally first, commit and push to GitHub from the start, then d
 - Worker is built: poll loop, shared HTTP source helper, five keyless HTTP sources, optional Chaos/VirusTotal, an optional subfinder module, crt.sh, sequential source runner, multi-source results, and unit tests.
 - Dashboard is built: programs, jobs, results, DNS summary, and the "new since last scan" view.
 - DNS is built as a separate queued stage: `worker/dnsx.py`, `worker/stages/dns.py`, `POST /worker/jobs/{id}/results` with `dns`, and per-host `ips`, `cname`, `resolved`, `last_resolved_at`, and `dns_checked_at`.
-- HTTP probing, ports, and vulnerabilities remain deferred. `crtsh_pg`, `--drain`, and Task Scheduler setup are separate later milestones.
+- HTTP probing is built as a separate queued stage: `worker/httpx_runner.py`, `worker/stages/http.py`, `http_services` keyed by host+port, and `POST /worker/jobs/{id}/results` with `http`. It probes only DNS-resolved hosts on 80/443, defaults on for programs, flags wildcard/parked pages by body hash, and marks services stale after repeated misses.
+- Ports and vulnerabilities remain deferred. `crtsh_pg`, `--drain`, and Task Scheduler setup are separate later milestones.
 - Extra stages and integrations are documented but not scheduled: DNS brute force, HTTP enrichment, c99 import, and Telegram alerts.
 
 ## Safety and scope

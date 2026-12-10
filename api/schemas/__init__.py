@@ -3,6 +3,7 @@
 from .auth import LoginIn
 from .dashboard import (
     DnsSummaryOut,
+    HttpServiceOut,
     JobIn,
     JobOut,
     ProgramIn,
@@ -10,12 +11,20 @@ from .dashboard import (
     ProgramScopeIn,
     SubdomainOut,
 )
-from .worker import DnsResultIn, FailIn, ResultsIn, SubdomainIn
+from .worker import (
+    DnsResultIn,
+    FailIn,
+    HttpResultIn,
+    ResultsIn,
+    SubdomainIn,
+)
 
 __all__ = [
     "DnsResultIn",
     "DnsSummaryOut",
     "FailIn",
+    "HttpResultIn",
+    "HttpServiceOut",
     "JobIn",
     "JobOut",
     "LoginIn",

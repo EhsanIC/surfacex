@@ -76,7 +76,7 @@ class ApiClient:
         return response.json()
 
     def get_job_hostnames(self, job_id: int) -> list[str]:
-        """Stored hostnames for a running DNS job's domain."""
+        """Hostnames for a running DNS or HTTP job's domain."""
         response = self._request("GET", f"/worker/jobs/{job_id}/hostnames")
         return list(response.json().get("hostnames", []))
 

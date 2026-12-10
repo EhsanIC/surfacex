@@ -19,6 +19,7 @@ from services import stuck_jobs
 from services.auth import require_worker
 from services.dns import merge_dns_entries
 from services.hostnames import clean_source, in_scope, normalize_hostname
+from services.http import clean_http_entries
 
 router = APIRouter(
     prefix="/worker/jobs",
@@ -28,7 +29,12 @@ router = APIRouter(
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_STAGES = {"subdomains", "dns"}
+SUPPORTED_STAGES = {"subdomains", "dns", "http"}
+
+# A service missed by this many HTTP runs is flagged stale, never deleted.
+STALE_AFTER_FAILED_CHECKS = 3
+# Services sharing one body hash are likely wildcard/parking pages.
+WILDCARD_MIN_HOSTS = 10
 
 
 @router.get("/next")
@@ -69,7 +75,7 @@ def next_job() -> Any:
 
 @router.get("/{job_id}/hostnames")
 def job_hostnames(job_id: int) -> dict:
-    """All stored hostnames for a running DNS job's domain, root included."""
+    """Hostnames for a running job: every stored name for DNS, resolved for HTTP."""
     with connection() as conn, conn.cursor() as cur:
         cur.execute(
             """
@@ -87,15 +93,29 @@ def job_hostnames(job_id: int) -> dict:
             raise HTTPException(
                 status_code=409, detail=f"job is {status!r}, not 'running'"
             )
-        if "dns" not in stages:
+
+        requested = set(stages or []) & SUPPORTED_STAGES
+        if requested == {"dns"}:
+            cur.execute(
+                "SELECT hostname FROM subdomains WHERE program_id = %s "
+                "ORDER BY hostname",
+                (program_id,),
+            )
+        elif requested == {"http"}:
+            # Only DNS-resolved names are worth probing: unresolved ones just
+            # time out and slow the stage down.
+            cur.execute(
+                "SELECT hostname FROM subdomains "
+                "WHERE program_id = %s AND resolved "
+                "ORDER BY hostname",
+                (program_id,),
+            )
+        else:
             raise HTTPException(
-                status_code=409, detail="job does not request the dns stage"
+                status_code=409,
+                detail="job does not request the dns or http stage",
             )
 
-        cur.execute(
-            "SELECT hostname FROM subdomains WHERE program_id = %s ORDER BY hostname",
-            (program_id,),
-        )
         hostnames = [
             hostname
             for (hostname,) in cur.fetchall()
@@ -318,6 +338,203 @@ def _store_dns_results(
     }
 
 
+def _http_raw(payload: ResultsIn) -> dict:
+    raw = payload.raw or {}
+    http_raw = raw.get("http") if isinstance(raw, dict) else None
+    return http_raw if isinstance(http_raw, dict) else {}
+
+
+def _store_http_results(
+    cur,
+    *,
+    job_id: int,
+    program_id: int,
+    domain: str,
+    scope: list[str],
+    payload: ResultsIn,
+) -> dict:
+    """Store reachable services for a running HTTP job.
+
+    One row per host+port. Unanswered hosts are counted, not stored. A tool
+    failure sends no entries and leaves service state untouched, mirroring how
+    a dnsx failure never marks hosts unresolved. Services missed by a
+    successful run accrue failed checks and go stale; nothing is deleted.
+    """
+    entries = clean_http_entries(payload.http)
+    scoped = {
+        key: entry
+        for key, entry in entries.items()
+        if in_scope(entry.hostname, scope) and in_scope(entry.hostname, [domain])
+    }
+    ignored = len(entries) - len(scoped)
+    if ignored:
+        logger.warning(
+            "job %s: ignored %d invalid or out-of-scope HTTP service(s)",
+            job_id,
+            ignored,
+        )
+
+    raw_http = _http_raw(payload)
+    tool_failed = raw_http.get("status") == "error"
+    checked = raw_http.get("checked")
+    if not isinstance(checked, int) or checked < 0:
+        checked = len(scoped)
+
+    rows = [
+        {
+            "hostname": entry.hostname,
+            "port": entry.port,
+            "scheme": entry.scheme,
+            "url": entry.url,
+            "final_url": entry.final_url,
+            "status_code": entry.status_code,
+            "title": entry.title,
+            "tech": entry.tech,
+            "headers": entry.headers,
+            "favicon": entry.favicon,
+            "body_hash": entry.body_hash,
+        }
+        for entry in scoped.values()
+    ]
+
+    inserted_new = 0
+    if rows:
+        cur.execute(
+            """
+            INSERT INTO http_services
+                (program_id, hostname, port, scheme, url, final_url,
+                 status_code, title, tech, headers, favicon, body_hash,
+                 last_job_id)
+            SELECT %s, r.hostname, r.port, r.scheme, r.url, r.final_url,
+                   r.status_code, r.title, r.tech, r.headers::jsonb,
+                   r.favicon, r.body_hash, %s
+            FROM jsonb_to_recordset(%s::jsonb) AS r(
+                hostname text, port integer, scheme text, url text,
+                final_url text, status_code integer, title text,
+                tech text[], headers jsonb, favicon text, body_hash text)
+            ON CONFLICT (program_id, hostname, port) DO UPDATE SET
+                scheme = EXCLUDED.scheme,
+                url = EXCLUDED.url,
+                final_url = EXCLUDED.final_url,
+                previous_status_code = CASE
+                    WHEN http_services.status_code IS DISTINCT FROM
+                         EXCLUDED.status_code
+                    THEN http_services.status_code
+                    ELSE http_services.previous_status_code END,
+                previous_title = CASE
+                    WHEN http_services.title IS DISTINCT FROM EXCLUDED.title
+                    THEN http_services.title
+                    ELSE http_services.previous_title END,
+                previous_favicon = CASE
+                    WHEN http_services.favicon IS DISTINCT FROM EXCLUDED.favicon
+                    THEN http_services.favicon
+                    ELSE http_services.previous_favicon END,
+                previous_body_hash = CASE
+                    WHEN http_services.body_hash IS DISTINCT FROM
+                         EXCLUDED.body_hash
+                    THEN http_services.body_hash
+                    ELSE http_services.previous_body_hash END,
+                status_code = EXCLUDED.status_code,
+                title = EXCLUDED.title,
+                tech = EXCLUDED.tech,
+                headers = EXCLUDED.headers,
+                favicon = EXCLUDED.favicon,
+                body_hash = EXCLUDED.body_hash,
+                last_seen = now(),
+                last_checked_at = now(),
+                last_job_id = EXCLUDED.last_job_id,
+                failed_checks = 0,
+                stale = false
+            RETURNING (xmax = 0) AS inserted
+            """,
+            (program_id, job_id, Json(rows)),
+        )
+        inserted_new = sum(1 for (inserted,) in cur.fetchall() if inserted)
+
+    if not tool_failed and checked > 0:
+        # Any stored service for this domain that did not answer this run gets
+        # one step closer to stale. A checked host with no response counts:
+        # the service on that host+port really is unreachable this round.
+        # Zero targets (HTTP queued before DNS ran) proves nothing, so it
+        # leaves service state untouched.
+        pairs = [
+            {"hostname": entry.hostname, "port": entry.port}
+            for entry in scoped.values()
+        ]
+        cur.execute(
+            """
+            UPDATE http_services s
+            SET failed_checks = s.failed_checks + 1,
+                stale = (s.failed_checks + 1) >= %s,
+                last_checked_at = now()
+            WHERE s.program_id = %s
+              AND (s.hostname = %s
+                   OR right(s.hostname, length(%s) + 1) = '.' || %s)
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM jsonb_to_recordset(%s::jsonb)
+                      AS r(hostname text, port integer)
+                  WHERE r.hostname = s.hostname AND r.port = s.port
+              )
+            """,
+            (
+                STALE_AFTER_FAILED_CHECKS,
+                program_id,
+                domain,
+                domain,
+                domain,
+                Json(pairs),
+            ),
+        )
+
+        # Recompute wildcard/parking flags for the whole program from body
+        # hashes. This is cheap and self-healing when a page changes.
+        cur.execute(
+            """
+            UPDATE http_services s
+            SET wildcard = s.body_hash IS NOT NULL AND s.body_hash IN (
+                SELECT body_hash
+                FROM http_services
+                WHERE program_id = %s AND body_hash IS NOT NULL
+                GROUP BY body_hash
+                HAVING count(*) >= %s
+            )
+            WHERE s.program_id = %s
+            """,
+            (program_id, WILDCARD_MIN_HOSTS, program_id),
+        )
+
+    error = None
+    if tool_failed:
+        error = str(raw_http.get("error") or "httpx failed")[:2000]
+
+    cur.execute(
+        """
+        UPDATE jobs
+        SET status = 'done', finished_at = now(),
+            found = %s, new = %s, updated = %s, dropped = %s, error = %s
+        WHERE id = %s
+        """,
+        (
+            len(scoped),
+            inserted_new,
+            len(scoped) - inserted_new,
+            ignored,
+            error,
+            job_id,
+        ),
+    )
+
+    return {
+        "status": "ok",
+        "checked": checked,
+        "responded": len(scoped),
+        "new": inserted_new,
+        "updated": len(scoped) - inserted_new,
+        "ignored": ignored,
+    }
+
+
 @router.post("/{job_id}/results")
 def post_results(job_id: int, payload: ResultsIn) -> dict:
     """Store results for the one stage this running job requested."""
@@ -359,7 +576,16 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
                     scope=scope,
                     payload=payload,
                 )
-            return _store_dns_results(
+            if stage == "dns":
+                return _store_dns_results(
+                    cur,
+                    job_id=job_id,
+                    program_id=program_id,
+                    domain=domain,
+                    scope=scope,
+                    payload=payload,
+                )
+            return _store_http_results(
                 cur,
                 job_id=job_id,
                 program_id=program_id,

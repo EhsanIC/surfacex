@@ -28,7 +28,7 @@ class ProgramScopeIn(BaseModel):
 class JobIn(BaseModel):
     program_id: int
     domain: str | None = None
-    stage: Literal["subdomains", "dns"] = "subdomains"
+    stage: Literal["subdomains", "dns", "http"] = "subdomains"
 
 
 class JobOut(BaseModel):
@@ -74,3 +74,23 @@ class DnsSummaryOut(BaseModel):
     last_scan_at: datetime | None = None
     last_resolved_at: datetime | None = None
     last_error: str | None = None
+
+
+class HttpServiceOut(BaseModel):
+    id: int
+    hostname: str
+    port: int
+    scheme: str
+    url: str
+    final_url: str | None
+    status_code: int | None
+    title: str | None
+    tech: list[str]
+    headers: dict[str, str]
+    favicon: str | None
+    body_hash: str | None
+    wildcard: bool
+    stale: bool
+    first_seen: datetime
+    last_seen: datetime
+    last_checked_at: datetime

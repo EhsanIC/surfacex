@@ -17,10 +17,12 @@ import time
 from client import ApiClient, ApiError
 from config import Settings
 from dnsx import DnsxRunner
+from httpx_runner import HttpxError, HttpxRunner
 from logging_setup import configure
 from sources import build_sources
 from stages import SUPPORTED_STAGES
 from stages.dns import run as run_dns_stage
+from stages.http import run as run_http_stage
 from stages.subdomains import AllSourcesFailed, run as run_subdomains_stage
 
 logger = logging.getLogger(__name__)
@@ -50,6 +52,7 @@ def process_job(
     *,
     sleep=time.sleep,
     skipped_sources: dict[str, str] | None = None,
+    should_stop=None,
 ) -> None:
     """Run one claimed job and report the outcome to the API."""
     job_id = job.get("id")
@@ -74,7 +77,7 @@ def process_job(
                 requested_stages=requested,
                 skipped_sources=skipped_sources,
             )
-        else:
+        elif stage == "dns":
             # The API owns the hostname list: a DNS job resolves every stored
             # hostname for the domain, not just the last discovery run.
             hostnames = client.get_job_hostnames(job_id)
@@ -87,6 +90,22 @@ def process_job(
                 timeout=settings.dnsx_timeout,
             )
             payload = run_dns_stage(domain, hostnames, runner)
+        else:
+            # HTTP probes only hosts DNS already resolved, so a wildcard or
+            # dead name cannot waste the run.
+            hostnames = client.get_job_hostnames(job_id)
+            runner = HttpxRunner(
+                binary=settings.httpx_bin,
+                ports=settings.httpx_ports,
+                threads=settings.httpx_threads,
+                rate_limit=settings.httpx_rate_limit,
+                timeout=settings.httpx_timeout,
+                max_runtime=settings.httpx_max_runtime,
+                max_hosts=settings.httpx_max_hosts,
+            )
+            payload = run_http_stage(
+                domain, hostnames, runner, should_stop=should_stop
+            )
     except AllSourcesFailed as exc:
         logger.warning("job %s failed: %s", job_id, exc)
         client.post_fail(job_id, str(exc))
@@ -96,8 +115,9 @@ def process_job(
         client.post_fail(job_id, f"{type(exc).__name__}: {exc}")
         return
 
+    counts = client.post_results(job_id, payload)
+    duration_ms = int((time.monotonic() - started) * 1000)
     if stage == "subdomains":
-        counts = client.post_results(job_id, payload)
         source_counts = {
             name: summary["count"]
             for name, summary in payload["raw"]["sources"].items()
@@ -108,10 +128,9 @@ def process_job(
             domain,
             source_counts,
             counts or "not-owner",
-            int((time.monotonic() - started) * 1000),
+            duration_ms,
         )
-    else:
-        counts = client.post_results(job_id, payload)
+    elif stage == "dns":
         raw = (payload.get("raw") or {}).get("dns") or {}
         if raw.get("status") == "error":
             logger.info(
@@ -119,7 +138,7 @@ def process_job(
                 job_id,
                 domain,
                 counts or "not-owner",
-                int((time.monotonic() - started) * 1000),
+                duration_ms,
             )
         else:
             logger.info(
@@ -130,7 +149,28 @@ def process_job(
                 raw.get("checked"),
                 raw.get("resolved"),
                 counts or "not-owner",
-                int((time.monotonic() - started) * 1000),
+                duration_ms,
+            )
+    else:
+        raw = (payload.get("raw") or {}).get("http") or {}
+        if raw.get("status") == "error":
+            logger.info(
+                "job %s domain=%s stage=http status=error api=%s duration_ms=%d",
+                job_id,
+                domain,
+                counts or "not-owner",
+                duration_ms,
+            )
+        else:
+            logger.info(
+                "job %s domain=%s stage=http checked=%s responded=%s api=%s "
+                "duration_ms=%d",
+                job_id,
+                domain,
+                raw.get("checked"),
+                raw.get("responded"),
+                counts or "not-owner",
+                duration_ms,
             )
 
 
@@ -177,6 +217,7 @@ def run_forever(
             sources,
             sleep=sleep,
             skipped_sources=skipped_sources,
+            should_stop=should_stop,
         )
         if once:
             return
@@ -207,6 +248,17 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = Settings()
     configure(settings.log_level)
+
+    # Check the HTTP binary once at startup so a wrong `httpx` (Python's
+    # package ships one) is visible before any job claims it.
+    try:
+        version = HttpxRunner(
+            binary=settings.httpx_bin,
+            ports=settings.httpx_ports,
+        ).verify()
+        logger.info("httpx ready: %s", version)
+    except HttpxError as exc:
+        logger.warning("HTTP stage unavailable until fixed: %s", exc)
 
     try:
         selection = build_sources(

@@ -53,6 +53,27 @@ def _path(name: str, default: str) -> str:
     return str(path)
 
 
+def _ports(name: str, default: str) -> list[int]:
+    """A comma-separated port list, validated and deduped in input order."""
+    raw = setting(name, default)
+    ports: list[int] = []
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            port = int(item)
+        except ValueError:
+            sys.exit(f"{name} must be a comma-separated list of ports, got {raw!r}")
+        if not 1 <= port <= 65535:
+            sys.exit(f"{name} port out of range: {port}")
+        if port not in ports:
+            ports.append(port)
+    if not ports:
+        sys.exit(f"{name} must name at least one port")
+    return ports
+
+
 class Settings:
     """Validated settings read once at startup."""
 
@@ -94,6 +115,19 @@ class Settings:
         )
         self.dnsx_resolvers = _path(resolvers_name, "resolvers.txt")
         self.dnsx_timeout = _float("DNSX_TIMEOUT_SECONDS", 120.0)
+        # ProjectDiscovery httpx. The binary name is deliberately configurable:
+        # Python's httpx package installs its own `httpx` command, so a bare
+        # name can resolve to the wrong tool. Set HTTPX_BIN to the full path.
+        self.httpx_bin = setting("HTTPX_BIN", "httpx")
+        self.httpx_ports = _ports("HTTPX_PORTS", "80,443")
+        self.httpx_threads = _int("HTTPX_THREADS", 50)
+        self.httpx_rate_limit = _int("HTTPX_RATE_LIMIT", 150)
+        # Per-request timeout in seconds (httpx's -timeout flag).
+        self.httpx_timeout = _int("HTTPX_TIMEOUT_SECONDS", 10)
+        # Hard ceiling for one HTTP stage run, including slow hosts.
+        self.httpx_max_runtime = _float("HTTPX_MAX_RUNTIME_SECONDS", 1800.0)
+        # A generous cap for the largest known domain (about 3,200 hosts).
+        self.httpx_max_hosts = _int("HTTPX_MAX_HOSTS", 5000)
         self.api_timeout = _float("API_TIMEOUT_SECONDS", 30.0)
         self.retry_attempts = _int("RETRY_ATTEMPTS", 3)
         self.retry_max_seconds = _float("RETRY_MAX_SECONDS", 30.0)
@@ -136,6 +170,16 @@ class Settings:
             sys.exit("DNSX_RETRY must be 0 or more")
         if self.dnsx_timeout <= 0:
             sys.exit("DNSX_TIMEOUT_SECONDS must be greater than 0")
+        if self.httpx_threads < 1:
+            sys.exit("HTTPX_THREADS must be at least 1")
+        if self.httpx_rate_limit < 1:
+            sys.exit("HTTPX_RATE_LIMIT must be at least 1")
+        if self.httpx_timeout < 1:
+            sys.exit("HTTPX_TIMEOUT_SECONDS must be at least 1")
+        if self.httpx_max_runtime <= 0:
+            sys.exit("HTTPX_MAX_RUNTIME_SECONDS must be greater than 0")
+        if self.httpx_max_hosts < 1:
+            sys.exit("HTTPX_MAX_HOSTS must be at least 1")
         if not Path(self.dnsx_resolvers).is_file():
             sys.exit(
                 f"DNSX_RESOLVERS_FILE not found: {self.dnsx_resolvers}"

@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { SearchIcon } from "lucide-react"
+import { toast } from "sonner"
 import { cn } from "cn"
 
 import { Badge } from "@/components/atoms/badge"
@@ -11,7 +12,6 @@ import { Input } from "@/components/atoms/input"
 import { Skeleton } from "@/components/atoms/skeleton"
 import { Spinner } from "@/components/atoms/spinner"
 import { EmptyState } from "@/components/molecules/empty-state"
-import { FormMessage } from "@/components/molecules/form-message"
 import { StatusBadge } from "@/components/molecules/status-badge"
 import { ApiError, apiFetch, errorMessage } from "@/lib/api"
 import { formatRelativeTime } from "@/lib/format"
@@ -35,11 +35,6 @@ type QueueBoardProps = {
   jobs: Job[]
   loading: boolean
   onChanged: () => void | Promise<void>
-}
-
-type Notice = {
-  message: string
-  variant: "success" | "destructive"
 }
 
 function rowKey(programId: number, domain: string): string {
@@ -194,7 +189,6 @@ export function QueueBoard({
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [cancelling, setCancelling] = useState(false)
   const [removingJobId, setRemovingJobId] = useState<number | null>(null)
-  const [notice, setNotice] = useState<Notice | null>(null)
   const inFlight = useRef(false)
 
   const allRows = useMemo<QueueRow[]>(() => {
@@ -364,26 +358,20 @@ export function QueueBoard({
     }
 
     setRemovingJobId(job.id)
-    setNotice(null)
     try {
       await apiFetch<void>(`/jobs/${job.id}`, { method: "DELETE" })
-      setNotice({
-        message: `Removed pending ${STAGE_LABELS[stage]} job for ${job.domain}.`,
-        variant: "success",
-      })
+      toast.success(
+        `Removed pending ${STAGE_LABELS[stage]} job for ${job.domain}.`
+      )
       await onChanged()
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 409) {
-        setNotice({
-          message: `${job.domain}: the worker already started this job. Refreshing…`,
-          variant: "destructive",
-        })
+        toast.error(
+          `${job.domain}: the worker already started this job. Refreshing…`
+        )
         await onChanged()
       } else {
-        setNotice({
-          message: `${job.domain}: ${errorMessage(cause)}`,
-          variant: "destructive",
-        })
+        toast.error(`${job.domain}: ${errorMessage(cause)}`)
       }
     } finally {
       setRemovingJobId(null)
@@ -411,7 +399,6 @@ export function QueueBoard({
 
     inFlight.current = true
     setCancelling(true)
-    setNotice(null)
 
     let removed = 0
     let failed = 0
@@ -443,10 +430,13 @@ export function QueueBoard({
     if (errors.length > 0) {
       parts.push(errors.slice(0, 2).join(" "))
     }
-    setNotice({
-      message: parts.length > 0 ? parts.join(" ") : "Nothing to cancel.",
-      variant: failed > 0 ? "destructive" : "success",
-    })
+    const message =
+      parts.length > 0 ? parts.join(" ") : "Nothing to cancel."
+    if (failed > 0) {
+      toast.error(message)
+    } else {
+      toast.success(message)
+    }
 
     try {
       await onChanged()
@@ -476,7 +466,6 @@ export function QueueBoard({
     inFlight.current = true
     setBusy(true)
     setBusyKey(token)
-    setNotice(null)
 
     let queued = 0
     let skipped = 0
@@ -550,10 +539,13 @@ export function QueueBoard({
     if (errors.length > 0) {
       parts.push(errors.slice(0, 2).join(" "))
     }
-    setNotice({
-      message: parts.length > 0 ? parts.join(" ") : "No jobs were queued.",
-      variant: failed > 0 ? "destructive" : "success",
-    })
+    const message =
+      parts.length > 0 ? parts.join(" ") : "No jobs were queued."
+    if (failed > 0) {
+      toast.error(message)
+    } else {
+      toast.success(message)
+    }
 
     try {
       await onChanged()
@@ -596,11 +588,6 @@ export function QueueBoard({
             Select never scanned ({neverScannedVisible.length})
           </Button>
         </div>
-
-        <FormMessage
-          message={notice?.message ?? null}
-          variant={notice?.variant}
-        />
 
         {groups.length === 0 ? (
           <EmptyState

@@ -42,7 +42,11 @@ export default function JobsPage() {
         <StatCard label="Failed" value={count("failed")} />
       </div>
 
-      <JobsTable jobs={jobs} loading={loading} />
+      <JobsTable
+        jobs={jobs}
+        loading={loading}
+        onRemoved={() => void reload(true)}
+      />
     </div>
   )
 }

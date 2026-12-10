@@ -254,10 +254,13 @@ def create_job(payload: JobIn) -> dict:
                 )
                 row = cur.fetchone()
     except psycopg.errors.UniqueViolation:
-        # Partial unique index on (program_id, domain) for pending/running jobs.
+        # Partial unique index on (program_id, domain, stages) for active jobs.
         raise HTTPException(
             status_code=409,
-            detail="a pending or running job already exists for this domain",
+            detail=(
+                "a pending or running job already exists for this domain "
+                "and stage"
+            ),
         ) from None
 
     job = dict(zip(JOB_RETURNING_KEYS, row))

@@ -5,7 +5,7 @@ import { RefreshCwIcon } from "lucide-react"
 import { Button } from "@/components/atoms/button"
 import { FormMessage } from "@/components/molecules/form-message"
 import { PageHeader } from "@/components/molecules/page-header"
-import { QueueTable } from "@/components/organisms/queue-table"
+import { QueueBoard } from "@/components/organisms/queue-board"
 import { useJobs } from "@/hooks/use-jobs"
 import { usePrograms } from "@/hooks/use-programs"
 
@@ -31,7 +31,7 @@ export default function QueuePage() {
     <div className="space-y-6">
       <PageHeader
         title="Queue a scan"
-        description="Pick a program, domain, and stage, then queue the job for the worker."
+        description="Pick a stage, tick the domains, then queue. Discovery + DNS queues both stages."
         actions={
           <Button
             variant="outline"
@@ -47,7 +47,7 @@ export default function QueuePage() {
 
       <FormMessage message={programsError ?? jobsError} />
 
-      <QueueTable
+      <QueueBoard
         programs={programs}
         jobs={jobs}
         loading={programsLoading || jobsLoading}

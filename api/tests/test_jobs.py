@@ -108,6 +108,31 @@ def test_create_job_rejects_a_duplicate_active_job(admin, db) -> None:
     assert again.status_code == 201
 
 
+def test_create_discovery_and_dns_jobs_for_the_same_domain(admin, db) -> None:
+    program_id = make_program(admin)
+
+    discovery = admin.post(
+        "/jobs", json={"program_id": program_id, "stage": "subdomains"}
+    )
+    assert discovery.status_code == 201
+
+    dns = admin.post(
+        "/jobs", json={"program_id": program_id, "stage": "dns"}
+    )
+    assert dns.status_code == 201
+    assert dns.json()["stages"] == ["dns"]
+
+    # A duplicate of either stage is still rejected.
+    duplicate_discovery = admin.post(
+        "/jobs", json={"program_id": program_id, "stage": "subdomains"}
+    )
+    duplicate_dns = admin.post(
+        "/jobs", json={"program_id": program_id, "stage": "dns"}
+    )
+    assert duplicate_discovery.status_code == 409
+    assert duplicate_dns.status_code == 409
+
+
 def test_list_jobs_filters_and_paginates(admin, db) -> None:
     first_program = admin.post(
         "/programs",

@@ -29,7 +29,7 @@ export default function QueuePage() {
     <div className="space-y-6">
       <PageHeader
         title="Queue a scan"
-        description="Pick a stage, tick the domains, then queue. Discovery + DNS queues both stages."
+        description="Tick the domains, then choose what to run on them."
         actions={
           <Button
             variant="outline"

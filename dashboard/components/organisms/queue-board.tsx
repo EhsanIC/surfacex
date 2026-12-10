@@ -192,6 +192,7 @@ export function QueueBoard({
   const [filter, setFilter] = useState("")
   const [busy, setBusy] = useState(false)
   const [busyKey, setBusyKey] = useState<string | null>(null)
+  const [cancelling, setCancelling] = useState(false)
   const [removingJobId, setRemovingJobId] = useState<number | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   const inFlight = useRef(false)
@@ -264,6 +265,17 @@ export function QueueBoard({
   const readyDns = selectedRows.filter((row) =>
     readyStagesFor(row.program, jobs, row.domain).includes("dns")
   ).length
+
+  const pendingSelected = selectedRows.reduce(
+    (count, row) =>
+      count +
+      enabledStagesFor(row.program).filter(
+        (stage) =>
+          activeJobFor(jobs, row.program.id, row.domain, stage)?.status ===
+          "pending"
+      ).length,
+    0
+  )
 
   if (loading) {
     return (
@@ -347,7 +359,7 @@ export function QueueBoard({
   }
 
   async function removeJob(job: Job, stage: JobStage) {
-    if (removingJobId !== null || busy) {
+    if (removingJobId !== null || busy || cancelling) {
       return
     }
 
@@ -375,6 +387,72 @@ export function QueueBoard({
       }
     } finally {
       setRemovingJobId(null)
+    }
+  }
+
+  async function cancelSelected() {
+    if (inFlight.current || busy || cancelling) {
+      return
+    }
+
+    const pending: { job: Job; stage: JobStage }[] = []
+    for (const row of selectedRows) {
+      for (const stage of enabledStagesFor(row.program)) {
+        const job = activeJobFor(jobs, row.program.id, row.domain, stage)
+        if (job?.status === "pending") {
+          pending.push({ job, stage })
+        }
+      }
+    }
+
+    if (pending.length === 0) {
+      return
+    }
+
+    inFlight.current = true
+    setCancelling(true)
+    setNotice(null)
+
+    let removed = 0
+    let failed = 0
+    const errors: string[] = []
+
+    await mapWithConcurrency(pending, 5, async ({ job, stage }) => {
+      try {
+        await apiFetch<void>(`/jobs/${job.id}`, { method: "DELETE" })
+        removed += 1
+      } catch (cause) {
+        failed += 1
+        if (cause instanceof ApiError && cause.status === 409) {
+          errors.push(`${job.domain} (${STAGE_LABELS[stage]}): already started`)
+        } else {
+          errors.push(
+            `${job.domain} (${STAGE_LABELS[stage]}): ${errorMessage(cause)}`
+          )
+        }
+      }
+    })
+
+    const parts: string[] = []
+    if (removed > 0) {
+      parts.push(`Cancelled ${removed} job${removed === 1 ? "" : "s"}.`)
+    }
+    if (failed > 0) {
+      parts.push(`${failed} could not be cancelled.`)
+    }
+    if (errors.length > 0) {
+      parts.push(errors.slice(0, 2).join(" "))
+    }
+    setNotice({
+      message: parts.length > 0 ? parts.join(" ") : "Nothing to cancel.",
+      variant: failed > 0 ? "destructive" : "success",
+    })
+
+    try {
+      await onChanged()
+    } finally {
+      inFlight.current = false
+      setCancelling(false)
     }
   }
 
@@ -725,7 +803,7 @@ export function QueueBoard({
                   key={row.key}
                   className="flex items-center justify-between gap-3 border-t py-2 first:border-t-0 first:pt-0"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="truncate text-xs font-medium">
                       {row.domain}
                     </div>
@@ -733,7 +811,7 @@ export function QueueBoard({
                       {row.program.name}
                     </div>
                   </div>
-                  <div className="flex shrink-0 flex-wrap justify-end gap-1">
+                  <div className="flex shrink-0 items-center gap-1">
                     {ready.map((stage) => {
                       const stageKey = `${row.key}:${stage}`
                       return (
@@ -748,7 +826,7 @@ export function QueueBoard({
                               stageKey
                             )
                           }
-                          disabled={busy}
+                          disabled={busy || cancelling}
                         >
                           {busyKey === stageKey ? (
                             <Spinner className="size-3" />
@@ -761,10 +839,9 @@ export function QueueBoard({
                       <Button
                         key={`cancel-${stage}`}
                         size="sm"
-                        variant="outline"
-                        className="text-muted-foreground hover:text-destructive"
+                        variant="destructive"
                         onClick={() => void removeJob(job, stage)}
-                        disabled={removingJobId !== null || busy}
+                        disabled={removingJobId !== null || busy || cancelling}
                         title={`Cancel pending ${STAGE_LABELS[stage]} job`}
                         aria-label={`Cancel pending ${STAGE_LABELS[stage]} job for ${row.domain}`}
                       >
@@ -797,7 +874,7 @@ export function QueueBoard({
                 null
               )
             }
-            disabled={busy || readyJobs === 0}
+            disabled={busy || cancelling || readyJobs === 0}
           >
             {busy && busyKey === null ? <Spinner /> : null}
             {busy && busyKey === null
@@ -818,7 +895,7 @@ export function QueueBoard({
                   null
                 )
               }
-              disabled={busy || readyDiscovery === 0}
+              disabled={busy || cancelling || readyDiscovery === 0}
             >
               Discovery only
             </Button>
@@ -835,16 +912,30 @@ export function QueueBoard({
                   null
                 )
               }
-              disabled={busy || readyDns === 0}
+              disabled={busy || cancelling || readyDns === 0}
             >
               DNS only
             </Button>
           </div>
           <Button
             className="w-full"
-            variant="outline"
+            size="lg"
+            variant="destructive"
+            onClick={() => void cancelSelected()}
+            disabled={busy || cancelling || pendingSelected === 0}
+          >
+            {cancelling ? <Spinner /> : null}
+            {cancelling
+              ? "Cancelling…"
+              : `Cancel selected${
+                  pendingSelected > 0 ? ` (${pendingSelected})` : ""
+                }`}
+          </Button>
+          <Button
+            className="w-full"
+            variant="ghost"
             onClick={clearSelection}
-            disabled={selected.size === 0 || busy}
+            disabled={selected.size === 0 || busy || cancelling}
           >
             Clear selection
           </Button>

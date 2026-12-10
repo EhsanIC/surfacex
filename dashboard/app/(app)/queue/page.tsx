@@ -1,7 +1,5 @@
 "use client"
 
-import { RefreshCwIcon } from "lucide-react"
-
 import { Button } from "@/components/atoms/button"
 import { FormMessage } from "@/components/molecules/form-message"
 import { PageHeader } from "@/components/molecules/page-header"
@@ -39,7 +37,6 @@ export default function QueuePage() {
             onClick={() => void refresh()}
             disabled={programsLoading || jobsLoading}
           >
-            <RefreshCwIcon />
             Refresh
           </Button>
         }

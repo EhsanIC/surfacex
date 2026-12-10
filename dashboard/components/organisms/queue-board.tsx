@@ -8,6 +8,7 @@ import {
   PlayIcon,
   RadarIcon,
   SearchIcon,
+  XIcon,
   type LucideIcon,
 } from "lucide-react"
 import { cn } from "cn"
@@ -81,7 +82,7 @@ type QueueBoardProps = {
   programs: Program[]
   jobs: Job[]
   loading: boolean
-  onQueued: () => void | Promise<void>
+  onChanged: () => void | Promise<void>
 }
 
 type Notice = {
@@ -234,13 +235,14 @@ export function QueueBoard({
   programs,
   jobs,
   loading,
-  onQueued,
+  onChanged,
 }: QueueBoardProps) {
   const [mode, setMode] = useState<QueueMode>("discovery")
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [filter, setFilter] = useState("")
   const [busy, setBusy] = useState(false)
   const [busyKey, setBusyKey] = useState<string | null>(null)
+  const [removingJobId, setRemovingJobId] = useState<number | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   const inFlight = useRef(false)
 
@@ -401,6 +403,38 @@ export function QueueBoard({
     setSelected(new Set())
   }
 
+  async function removeJob(job: Job, stage: JobStage) {
+    if (removingJobId !== null || busy) {
+      return
+    }
+
+    setRemovingJobId(job.id)
+    setNotice(null)
+    try {
+      await apiFetch<void>(`/jobs/${job.id}`, { method: "DELETE" })
+      setNotice({
+        message: `Removed pending ${STAGE_LABELS[stage]} job for ${job.domain}.`,
+        variant: "success",
+      })
+      await onChanged()
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        setNotice({
+          message: `${job.domain}: the worker already started this job. Refreshing…`,
+          variant: "destructive",
+        })
+        await onChanged()
+      } else {
+        setNotice({
+          message: `${job.domain}: ${errorMessage(cause)}`,
+          variant: "destructive",
+        })
+      }
+    } finally {
+      setRemovingJobId(null)
+    }
+  }
+
   async function queueRows(rows: QueueRow[], clearAfter: boolean) {
     if (inFlight.current || rows.length === 0) {
       return
@@ -493,7 +527,7 @@ export function QueueBoard({
     })
 
     try {
-      await onQueued()
+      await onChanged()
     } finally {
       inFlight.current = false
       setBusy(false)
@@ -697,10 +731,33 @@ export function QueueBoard({
                               {domain}
                             </span>
                             {active.map(({ stage, job }) => (
-                              <StatusBadge
+                              <span
                                 key={stage}
-                                status={job.status}
-                              />
+                                className="inline-flex items-center gap-0.5"
+                              >
+                                <StatusBadge status={job.status} />
+                                {job.status === "pending" ? (
+                                  <Button
+                                    size="icon-xs"
+                                    variant="ghost"
+                                    className="text-muted-foreground hover:text-destructive"
+                                    onClick={() =>
+                                      void removeJob(job, stage)
+                                    }
+                                    disabled={
+                                      removingJobId !== null || busy
+                                    }
+                                    title={`Remove pending ${STAGE_LABELS[stage]} job`}
+                                    aria-label={`Remove pending ${STAGE_LABELS[stage]} job for ${domain}`}
+                                  >
+                                    {removingJobId === job.id ? (
+                                      <Spinner className="size-3" />
+                                    ) : (
+                                      <XIcon />
+                                    )}
+                                  </Button>
+                                ) : null}
+                              </span>
                             ))}
                             {stages.length === 0 ? (
                               <Badge variant="muted">

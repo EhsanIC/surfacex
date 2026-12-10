@@ -44,6 +44,15 @@ def _float(name: str, default: float) -> float:
         sys.exit(f"{name} must be a number, got {raw!r}")
 
 
+def _path(name: str, default: str) -> str:
+    """A filesystem path, resolved relative to the worker directory."""
+    raw = setting(name, default)
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = APP_DIR / path
+    return str(path)
+
+
 class Settings:
     """Validated settings read once at startup."""
 
@@ -72,6 +81,19 @@ class Settings:
         self.virustotal_limit = _int("VIRUSTOTAL_LIMIT", 40)
         self.subfinder_bin = setting("SUBFINDER_BIN", "subfinder")
         self.subfinder_timeout = _float("SUBFINDER_TIMEOUT_SECONDS", 90.0)
+        self.dnsx_bin = setting("DNSX_BIN", "dnsx")
+        self.dnsx_threads = _int("DNSX_THREADS", 100)
+        self.dnsx_rate_limit = _int("DNSX_RATE_LIMIT", 200)
+        self.dnsx_retry = _int("DNSX_RETRY", 2)
+        # DNSX_RESOLVERS_FILE is the documented name; DNSX_RESOLVERS is the
+        # older alias, kept so existing worker/.env files keep working.
+        resolvers_name = (
+            "DNSX_RESOLVERS_FILE"
+            if setting("DNSX_RESOLVERS_FILE")
+            else "DNSX_RESOLVERS"
+        )
+        self.dnsx_resolvers = _path(resolvers_name, "resolvers.txt")
+        self.dnsx_timeout = _float("DNSX_TIMEOUT_SECONDS", 120.0)
         self.api_timeout = _float("API_TIMEOUT_SECONDS", 30.0)
         self.retry_attempts = _int("RETRY_ATTEMPTS", 3)
         self.retry_max_seconds = _float("RETRY_MAX_SECONDS", 30.0)
@@ -106,3 +128,15 @@ class Settings:
             sys.exit("VIRUSTOTAL_LIMIT must be at least 1")
         if self.subfinder_timeout <= 0:
             sys.exit("SUBFINDER_TIMEOUT_SECONDS must be greater than 0")
+        if self.dnsx_threads < 1:
+            sys.exit("DNSX_THREADS must be at least 1")
+        if self.dnsx_rate_limit < 1:
+            sys.exit("DNSX_RATE_LIMIT must be at least 1")
+        if self.dnsx_retry < 0:
+            sys.exit("DNSX_RETRY must be 0 or more")
+        if self.dnsx_timeout <= 0:
+            sys.exit("DNSX_TIMEOUT_SECONDS must be greater than 0")
+        if not Path(self.dnsx_resolvers).is_file():
+            sys.exit(
+                f"DNSX_RESOLVERS_FILE not found: {self.dnsx_resolvers}"
+            )

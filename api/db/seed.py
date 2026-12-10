@@ -19,7 +19,8 @@ from db.settings import database_url
 # it is safe and expected to return few or no subdomains.
 PROGRAM_NAME = "Example Test Program"
 SCOPE = ["example.com"]
-STAGES = ["subdomains"]
+PROGRAM_STAGES = ["subdomains", "dns"]
+JOB_STAGES = ["subdomains"]
 DOMAIN = "example.com"
 
 
@@ -44,7 +45,7 @@ def main() -> None:
                     VALUES (%s, %s, %s)
                     RETURNING id
                     """,
-                    (PROGRAM_NAME, SCOPE, STAGES),
+                    (PROGRAM_NAME, SCOPE, PROGRAM_STAGES),
                 )
                 program_id = cur.fetchone()[0]
                 print(f"program created: id={program_id} name={PROGRAM_NAME!r}")
@@ -67,7 +68,7 @@ def main() -> None:
                     VALUES (%s, %s, %s)
                     RETURNING id
                     """,
-                    (program_id, DOMAIN, STAGES),
+                    (program_id, DOMAIN, JOB_STAGES),
                 )
                 job_id = cur.fetchone()[0]
                 print(f"pending job created: id={job_id} domain={DOMAIN!r}")

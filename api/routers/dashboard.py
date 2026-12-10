@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from db import connection
 from schemas import (
+    DnsSummaryOut,
     JobIn,
     JobOut,
     ProgramIn,
@@ -29,7 +30,8 @@ PROGRAM_KEYS = ["id", "name", "scope", "enabled_stages", "created_at"]
 # without a second /programs request (one query instead of two round trips).
 JOB_COLUMNS = """
     j.id, j.program_id, p.name AS program_name, j.domain, j.stages, j.status,
-    j.found, j.new, j.updated, j.dropped, j.error,
+    j.found, j.new, j.updated, j.dropped,
+    j.newly_resolved, j.no_longer_resolving, j.error,
     j.started_at, j.finished_at, j.created_at
 """
 JOB_KEYS = [
@@ -43,6 +45,8 @@ JOB_KEYS = [
     "new",
     "updated",
     "dropped",
+    "newly_resolved",
+    "no_longer_resolving",
     "error",
     "started_at",
     "finished_at",
@@ -52,7 +56,8 @@ JOB_KEYS = [
 # INSERT ... RETURNING can only see the jobs row, so the name is added after.
 JOB_RETURNING = """
     id, program_id, domain, stages, status,
-    found, new, updated, dropped, error,
+    found, new, updated, dropped,
+    newly_resolved, no_longer_resolving, error,
     started_at, finished_at, created_at
 """
 JOB_RETURNING_KEYS = [key for key in JOB_KEYS if key != "program_name"]
@@ -68,10 +73,14 @@ SUBDOMAIN_SQL = """
     WITH latest AS (
         SELECT DISTINCT ON (domain) id
         FROM jobs
-        WHERE program_id = %s AND status = 'done'
+        WHERE program_id = %s
+          AND status = 'done'
+          AND 'subdomains' = ANY(stages)
         ORDER BY domain, finished_at DESC NULLS LAST, id DESC
     )
-    SELECT s.id, s.hostname, s.sources, s.first_seen, s.last_seen,
+    SELECT s.id, s.hostname, s.sources,
+           s.ips, s.cname, s.resolved, s.last_resolved_at, s.dns_checked_at,
+           s.first_seen, s.last_seen,
            COALESCE(s.first_seen_job_id IN (SELECT id FROM latest), false)
                AS is_new
     FROM subdomains s
@@ -80,7 +89,19 @@ SUBDOMAIN_SQL = """
     ORDER BY s.first_seen DESC, s.id DESC
     LIMIT %s OFFSET %s
 """
-SUBDOMAIN_KEYS = ["id", "hostname", "sources", "first_seen", "last_seen", "is_new"]
+SUBDOMAIN_KEYS = [
+    "id",
+    "hostname",
+    "sources",
+    "ips",
+    "cname",
+    "resolved",
+    "last_resolved_at",
+    "dns_checked_at",
+    "first_seen",
+    "last_seen",
+    "is_new",
+]
 
 
 def _program(row: tuple) -> dict:
@@ -172,6 +193,22 @@ def replace_program_scope(program_id: int, payload: ProgramScopeIn) -> dict:
 
 # --- jobs -----------------------------------------------------------------
 
+SUPPORTED_STAGES = {"subdomains", "dns"}
+
+
+def _validate_stage(stage: str, enabled: list[str]) -> list[str]:
+    """One stage per job; the queue selector decides which one."""
+    if stage not in SUPPORTED_STAGES:
+        raise HTTPException(
+            status_code=400, detail=f"unsupported stage: {stage}"
+        )
+    if stage not in enabled:
+        raise HTTPException(
+            status_code=400,
+            detail=f"stage {stage!r} is not enabled for this program",
+        )
+    return [stage]
+
 
 @router.post("/jobs", status_code=201, response_model=JobOut)
 def create_job(payload: JobIn) -> dict:
@@ -188,7 +225,9 @@ def create_job(payload: JobIn) -> dict:
                 if program is None:
                     raise HTTPException(status_code=404, detail="program not found")
 
-                program_name, scope, stages = program
+                program_name, scope, enabled_stages = program
+                stages = _validate_stage(payload.stage, enabled_stages)
+
                 if payload.domain:
                     domain = normalize_hostname(payload.domain)
                     if domain is None:
@@ -301,3 +340,59 @@ def list_subdomains(
         cur.execute(SUBDOMAIN_SQL, (program_id, program_id, new, limit, offset))
         rows = cur.fetchall()
     return [dict(zip(SUBDOMAIN_KEYS, row)) for row in rows]
+
+
+# --- DNS summary ----------------------------------------------------------
+
+
+@router.get(
+    "/programs/{program_id}/dns-summary",
+    response_model=DnsSummaryOut,
+)
+def get_dns_summary(program_id: int) -> dict:
+    """Program-level DNS totals plus the latest completed DNS job's deltas."""
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM programs WHERE id = %s", (program_id,))
+        if cur.fetchone() is None:
+            raise HTTPException(status_code=404, detail="program not found")
+
+        cur.execute(
+            """
+            SELECT count(*),
+                   count(*) FILTER (WHERE resolved),
+                   max(last_resolved_at)
+            FROM subdomains
+            WHERE program_id = %s
+            """,
+            (program_id,),
+        )
+        total, resolved, last_resolved_at = cur.fetchone()
+
+        cur.execute(
+            """
+            SELECT newly_resolved, no_longer_resolving, finished_at, error
+            FROM jobs
+            WHERE program_id = %s
+              AND status = 'done'
+              AND 'dns' = ANY(stages)
+            ORDER BY finished_at DESC NULLS LAST, id DESC
+            LIMIT 1
+            """,
+            (program_id,),
+        )
+        latest = cur.fetchone()
+
+    newly_resolved = no_longer_resolving = last_scan_at = last_error = None
+    if latest is not None:
+        newly_resolved, no_longer_resolving, last_scan_at, last_error = latest
+
+    return {
+        "total": total,
+        "resolved": resolved,
+        "unresolved": total - resolved,
+        "newly_resolved": newly_resolved,
+        "no_longer_resolving": no_longer_resolving,
+        "last_scan_at": last_scan_at,
+        "last_resolved_at": last_resolved_at,
+        "last_error": last_error,
+    }

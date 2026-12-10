@@ -1,7 +1,7 @@
 """Supported scan stages.
 
-v1 can enumerate subdomains. Requesting more stages is reported in
-``raw.unsupported_stages``; only a job with no supported stage fails.
+A job runs exactly one stage: subdomain discovery or DNS resolution. The queue
+selects which one; chaining is deliberately not automatic.
 """
 
-SUPPORTED_STAGES = {"subdomains"}
+SUPPORTED_STAGES = {"subdomains", "dns"}

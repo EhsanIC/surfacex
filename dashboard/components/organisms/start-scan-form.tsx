@@ -57,7 +57,7 @@ export function StartScanForm({
           domain: selected || undefined,
         }),
       })
-      setSuccess("Scan queued. The worker will pick it up from the queue.")
+      setSuccess("Discovery job queued. The worker will pick it up from the queue.")
       await onStarted()
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 409) {
@@ -77,7 +77,8 @@ export function StartScanForm({
       <CardHeader>
         <CardTitle>Start a scan</CardTitle>
         <CardDescription>
-          Queue subdomain discovery for one in-scope domain.
+          Queue subdomain discovery for one in-scope domain. DNS resolution is
+          a separate job, queued from the Queue page.
         </CardDescription>
       </CardHeader>
       <CardContent>

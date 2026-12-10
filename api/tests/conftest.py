@@ -22,6 +22,8 @@ ADMIN_USERNAME = "admin"
 ADMIN_PASSWORD = "test-password"
 SESSION_SECRET = "test-session-secret"
 ALLOWED_ORIGINS = "http://localhost:3000"
+DEMO_USERNAME = "demo"
+DEMO_PASSWORD = "test-demo-password"
 
 
 def _env_file_value(path: Path, name: str) -> str | None:
@@ -99,6 +101,11 @@ def _configure_env(test_database_url: str) -> None:
     os.environ["ADMIN_PASSWORD"] = ADMIN_PASSWORD
     os.environ["SESSION_SECRET"] = SESSION_SECRET
     os.environ["ALLOWED_ORIGINS"] = ALLOWED_ORIGINS
+    # Keep a demo account from a local api/.env out of the test run. Tests that
+    # exercise it opt in by monkeypatching services.auth.DEMO_MODE.
+    os.environ["DEMO_MODE"] = "false"
+    os.environ["DEMO_USERNAME"] = DEMO_USERNAME
+    os.environ["DEMO_PASSWORD"] = DEMO_PASSWORD
 
 
 @pytest.fixture(scope="session")

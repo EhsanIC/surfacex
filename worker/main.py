@@ -1,4 +1,8 @@
-"""SurfaceX worker: poll the API, run enabled sources, post results.
+"""SurfaceX worker: poll the API, run one scan stage, post results.
+
+A job carries exactly one stage. Discovery and DNS are separate queue entries,
+and the API never chains one from the other; the worker only runs the stage
+named on the job it claimed.
 
 Run ``python main.py`` forever, or ``python main.py --once`` to claim at most
 one job for a smoke test.
@@ -12,14 +16,30 @@ import time
 
 from client import ApiClient, ApiError
 from config import Settings
+from dnsx import DnsxRunner
 from logging_setup import configure
 from sources import build_sources
 from stages import SUPPORTED_STAGES
+from stages.dns import run as run_dns_stage
 from stages.subdomains import AllSourcesFailed, run as run_subdomains_stage
 
 logger = logging.getLogger(__name__)
 
 _BACKOFF_CAP_SECONDS = 60.0
+
+
+def _check_stage(job_id, requested: list[str]) -> str | None:
+    """The one supported stage this job asks for, or None after failing it."""
+    supported = [stage for stage in requested if stage in SUPPORTED_STAGES]
+    if not supported:
+        detail = ", ".join(requested) or "none"
+        logger.warning("job %s requests no supported stage (%s)", job_id, detail)
+        return None
+    if len(supported) > 1:
+        detail = ", ".join(supported)
+        logger.warning("job %s requests more than one stage (%s)", job_id, detail)
+        return None
+    return supported[0]
 
 
 def process_job(
@@ -35,25 +55,38 @@ def process_job(
     job_id = job.get("id")
     domain = job.get("domain") or ""
     requested = list(job.get("stages") or [])
-    supported = [stage for stage in requested if stage in SUPPORTED_STAGES]
+    stage = _check_stage(job_id, requested)
 
-    if not supported:
+    if stage is None:
         detail = ", ".join(requested) or "none"
-        logger.warning("job %s requests no supported stage (%s)", job_id, detail)
         client.post_fail(job_id, f"unsupported stages: {detail}")
         return
 
     started = time.monotonic()
     try:
-        payload = run_subdomains_stage(
-            domain,
-            sources,
-            timeout=settings.source_timeout,
-            delay=settings.source_delay,
-            sleep=sleep,
-            requested_stages=requested,
-            skipped_sources=skipped_sources,
-        )
+        if stage == "subdomains":
+            payload = run_subdomains_stage(
+                domain,
+                sources,
+                timeout=settings.source_timeout,
+                delay=settings.source_delay,
+                sleep=sleep,
+                requested_stages=requested,
+                skipped_sources=skipped_sources,
+            )
+        else:
+            # The API owns the hostname list: a DNS job resolves every stored
+            # hostname for the domain, not just the last discovery run.
+            hostnames = client.get_job_hostnames(job_id)
+            runner = DnsxRunner(
+                binary=settings.dnsx_bin,
+                resolvers=settings.dnsx_resolvers,
+                threads=settings.dnsx_threads,
+                rate_limit=settings.dnsx_rate_limit,
+                retry=settings.dnsx_retry,
+                timeout=settings.dnsx_timeout,
+            )
+            payload = run_dns_stage(domain, hostnames, runner)
     except AllSourcesFailed as exc:
         logger.warning("job %s failed: %s", job_id, exc)
         client.post_fail(job_id, str(exc))
@@ -63,20 +96,42 @@ def process_job(
         client.post_fail(job_id, f"{type(exc).__name__}: {exc}")
         return
 
-    counts = client.post_results(job_id, payload)
-    elapsed = int((time.monotonic() - started) * 1000)
-    source_counts = {
-        name: summary["count"]
-        for name, summary in payload["raw"]["sources"].items()
-    }
-    logger.info(
-        "job %s domain=%s sources=%s api=%s duration_ms=%d",
-        job_id,
-        domain,
-        source_counts,
-        counts or "not-owner",
-        elapsed,
-    )
+    if stage == "subdomains":
+        counts = client.post_results(job_id, payload)
+        source_counts = {
+            name: summary["count"]
+            for name, summary in payload["raw"]["sources"].items()
+        }
+        logger.info(
+            "job %s domain=%s stage=subdomains sources=%s api=%s duration_ms=%d",
+            job_id,
+            domain,
+            source_counts,
+            counts or "not-owner",
+            int((time.monotonic() - started) * 1000),
+        )
+    else:
+        counts = client.post_results(job_id, payload)
+        raw = (payload.get("raw") or {}).get("dns") or {}
+        if raw.get("status") == "error":
+            logger.info(
+                "job %s domain=%s stage=dns status=error api=%s duration_ms=%d",
+                job_id,
+                domain,
+                counts or "not-owner",
+                int((time.monotonic() - started) * 1000),
+            )
+        else:
+            logger.info(
+                "job %s domain=%s stage=dns checked=%s resolved=%s api=%s "
+                "duration_ms=%d",
+                job_id,
+                domain,
+                raw.get("checked"),
+                raw.get("resolved"),
+                counts or "not-owner",
+                int((time.monotonic() - started) * 1000),
+            )
 
 
 def run_forever(

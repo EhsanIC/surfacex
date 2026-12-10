@@ -1,6 +1,7 @@
-"""Pydantic models for the dashboard: programs, jobs, and subdomains."""
+"""Pydantic models for the dashboard: programs, jobs, subdomains, DNS."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -27,6 +28,7 @@ class ProgramScopeIn(BaseModel):
 class JobIn(BaseModel):
     program_id: int
     domain: str | None = None
+    stage: Literal["subdomains", "dns"] = "subdomains"
 
 
 class JobOut(BaseModel):
@@ -40,6 +42,8 @@ class JobOut(BaseModel):
     new: int | None = None
     updated: int | None = None
     dropped: int | None = None
+    newly_resolved: int | None = None
+    no_longer_resolving: int | None = None
     error: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
@@ -50,6 +54,22 @@ class SubdomainOut(BaseModel):
     id: int
     hostname: str
     sources: list[str]
+    ips: list[str]
+    cname: str | None
+    resolved: bool
     first_seen: datetime
     last_seen: datetime
+    last_resolved_at: datetime | None
+    dns_checked_at: datetime | None
     is_new: bool
+
+
+class DnsSummaryOut(BaseModel):
+    total: int
+    resolved: int
+    unresolved: int
+    newly_resolved: int | None = None
+    no_longer_resolving: int | None = None
+    last_scan_at: datetime | None = None
+    last_resolved_at: datetime | None = None
+    last_error: str | None = None

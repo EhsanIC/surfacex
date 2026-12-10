@@ -7,11 +7,20 @@ actual scope checks, upserts and job-state transitions.
 import psycopg
 
 
-def make_program(db: psycopg.Connection, scope: tuple[str, ...] = ("example.com",)) -> int:
-    """Insert a program and return its id."""
+def make_program(
+    db: psycopg.Connection,
+    scope: tuple[str, ...] = ("example.com",),
+    stages: tuple[str, ...] = ("subdomains",),
+) -> int:
+    """Insert a program and return its id.
+
+    Tests pin ``enabled_stages`` explicitly. A job always carries its own single
+    stage; discovery never queues a DNS job.
+    """
     row = db.execute(
-        "INSERT INTO programs (name, scope) VALUES (%s, %s) RETURNING id",
-        ("Test Program", list(scope)),
+        "INSERT INTO programs (name, scope, enabled_stages) "
+        "VALUES (%s, %s, %s) RETURNING id",
+        ("Test Program", list(scope), list(stages)),
     ).fetchone()
     return row[0]
 
@@ -21,13 +30,49 @@ def make_job(
     program_id: int,
     domain: str = "example.com",
     status: str = "pending",
+    stages: tuple[str, ...] = ("subdomains",),
 ) -> int:
     """Insert a scan job and return its id."""
     row = db.execute(
-        "INSERT INTO jobs (program_id, domain, status) VALUES (%s, %s, %s) RETURNING id",
-        (program_id, domain, status),
+        "INSERT INTO jobs (program_id, domain, status, stages) "
+        "VALUES (%s, %s, %s, %s) RETURNING id",
+        (program_id, domain, status, list(stages)),
     ).fetchone()
     return row[0]
+
+
+def seed_subdomain(
+    db: psycopg.Connection,
+    program_id: int,
+    hostname: str,
+    *,
+    ips: tuple[str, ...] = (),
+    cname: str | None = None,
+    resolved: bool = False,
+    last_resolved_at: str | None = None,
+    dns_checked_at: str | None = None,
+) -> None:
+    """Insert a discovered hostname, optionally with an earlier DNS answer."""
+    db.execute(
+        "INSERT INTO subdomains "
+        "(program_id, hostname, sources, ips, cname, resolved, "
+        " last_resolved_at, dns_checked_at) "
+        "VALUES (%s, %s, %s, %s, %s, %s, "
+        "        CASE WHEN %s::text IS NULL THEN NULL ELSE now() - %s::interval END, "
+        "        CASE WHEN %s::text IS NULL THEN NULL ELSE now() - %s::interval END)",
+        (
+            program_id,
+            hostname,
+            ["crtsh"],
+            list(ips),
+            cname,
+            resolved,
+            last_resolved_at,
+            last_resolved_at,
+            dns_checked_at,
+            dns_checked_at,
+        ),
+    )
 
 
 def subdomains_for(db: psycopg.Connection, program_id: int) -> list[tuple[str, list[str]]]:
@@ -361,3 +406,373 @@ def test_fail_rejects_a_pending_job(client, auth, db) -> None:
         f"/worker/jobs/{job_id}/fail", headers=auth, json={"error": "nope"}
     )
     assert response.status_code == 404
+
+
+# --- DNS ------------------------------------------------------------------
+
+
+def test_discovery_never_queues_a_dns_job(client, auth, db) -> None:
+    program_id = make_program(db, stages=("subdomains", "dns"))
+    job_id = make_job(db, program_id, status="running")
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/results",
+        headers=auth,
+        json={"subdomains": [{"hostname": "www.example.com"}]},
+    )
+
+    assert response.status_code == 200
+    count = db.execute(
+        "SELECT count(*) FROM jobs WHERE program_id = %s", (program_id,)
+    ).fetchone()[0]
+    assert count == 1
+
+
+def test_hostnames_returns_stored_hosts_for_the_domain(client, auth, db) -> None:
+    program_id = make_program(
+        db, scope=("example.com", "other.test"), stages=("subdomains", "dns")
+    )
+    job_id = make_job(db, program_id, status="running", stages=("dns",))
+    for hostname in (
+        "example.com",
+        "www.example.com",
+        "api.example.com",
+        "www.other.test",
+    ):
+        seed_subdomain(db, program_id, hostname)
+
+    response = client.get(f"/worker/jobs/{job_id}/hostnames", headers=auth)
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "id": job_id,
+        "domain": "example.com",
+        "hostnames": ["api.example.com", "example.com", "www.example.com"],
+    }
+
+
+def test_hostnames_rejects_a_job_that_is_not_running(client, auth, db) -> None:
+    program_id = make_program(db, stages=("subdomains", "dns"))
+    job_id = make_job(db, program_id, status="done", stages=("dns",))
+
+    response = client.get(f"/worker/jobs/{job_id}/hostnames", headers=auth)
+
+    assert response.status_code == 409
+    assert "done" in response.json()["detail"]
+
+
+def test_hostnames_rejects_a_discovery_job(client, auth, db) -> None:
+    program_id = make_program(db)
+    job_id = make_job(db, program_id, status="running")
+
+    response = client.get(f"/worker/jobs/{job_id}/hostnames", headers=auth)
+
+    assert response.status_code == 409
+    assert "dns stage" in response.json()["detail"]
+
+
+def test_hostnames_unknown_job_returns_404(client, auth, db) -> None:
+    response = client.get("/worker/jobs/999999/hostnames", headers=auth)
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "job not found"}
+
+
+def test_dns_results_mark_a_host_resolved(client, auth, db) -> None:
+    program_id = make_program(db, stages=("subdomains", "dns"))
+    job_id = make_job(db, program_id, status="running", stages=("dns",))
+    seed_subdomain(db, program_id, "www.example.com")
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/results",
+        headers=auth,
+        json={
+            "dns": [
+                {
+                    "hostname": "WWW.example.com.",
+                    "resolved": True,
+                    "ips": ["1.2.3.4", "1.2.3.4", "2606:2800:220:1::1"],
+                    "cname": "Example.com.",
+                }
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ok",
+        "checked": 1,
+        "newly_resolved": 1,
+        "no_longer_resolving": 0,
+        "ignored": 0,
+    }
+
+    row = db.execute(
+        "SELECT ips, cname, resolved, last_resolved_at, dns_checked_at "
+        "FROM subdomains WHERE program_id = %s AND hostname = %s",
+        (program_id, "www.example.com"),
+    ).fetchone()
+    ips, cname, resolved, last_resolved_at, dns_checked_at = row
+    assert ips == ["1.2.3.4", "2606:2800:220:1::1"]
+    assert cname == "example.com"
+    assert resolved is True
+    assert last_resolved_at is not None
+    assert dns_checked_at is not None
+
+    status, newly_resolved, no_longer_resolving = db.execute(
+        "SELECT status, newly_resolved, no_longer_resolving FROM jobs WHERE id = %s",
+        (job_id,),
+    ).fetchone()
+    assert status == "done"
+    assert (newly_resolved, no_longer_resolving) == (1, 0)
+
+
+def test_unresolved_dns_result_preserves_the_old_answer(client, auth, db) -> None:
+    program_id = make_program(db, stages=("subdomains", "dns"))
+    job_id = make_job(db, program_id, status="running", stages=("dns",))
+    seed_subdomain(
+        db,
+        program_id,
+        "www.example.com",
+        ips=("1.2.3.4",),
+        cname="example.com",
+        resolved=True,
+        last_resolved_at="1 day",
+        dns_checked_at="1 day",
+    )
+    last_seen, last_resolved_at, dns_checked_at = db.execute(
+        "SELECT last_seen, last_resolved_at, dns_checked_at FROM subdomains "
+        "WHERE program_id = %s AND hostname = %s",
+        (program_id, "www.example.com"),
+    ).fetchone()
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/results",
+        headers=auth,
+        json={
+            "dns": [
+                {
+                    "hostname": "www.example.com",
+                    "resolved": False,
+                    "ips": [],
+                    "cname": None,
+                }
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["no_longer_resolving"] == 1
+
+    row = db.execute(
+        "SELECT ips, cname, resolved, last_resolved_at, last_seen, dns_checked_at "
+        "FROM subdomains WHERE program_id = %s AND hostname = %s",
+        (program_id, "www.example.com"),
+    ).fetchone()
+    (
+        ips,
+        cname,
+        resolved,
+        new_last_resolved_at,
+        new_last_seen,
+        new_dns_checked_at,
+    ) = row
+    assert ips == ["1.2.3.4"]
+    assert cname == "example.com"
+    assert resolved is False
+    assert new_last_resolved_at == last_resolved_at
+    assert new_last_seen == last_seen
+    assert new_dns_checked_at > dns_checked_at
+
+
+def test_dns_results_count_both_directions(client, auth, db) -> None:
+    program_id = make_program(db, stages=("subdomains", "dns"))
+    job_id = make_job(db, program_id, status="running", stages=("dns",))
+    seed_subdomain(
+        db,
+        program_id,
+        "was-resolved.example.com",
+        ips=("1.2.3.4",),
+        resolved=True,
+        last_resolved_at="1 day",
+    )
+    seed_subdomain(db, program_id, "now-resolved.example.com")
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/results",
+        headers=auth,
+        json={
+            "dns": [
+                {
+                    "hostname": "was-resolved.example.com",
+                    "resolved": False,
+                },
+                {
+                    "hostname": "now-resolved.example.com",
+                    "resolved": True,
+                    "ips": ["5.6.7.8"],
+                },
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["newly_resolved"] == 1
+    assert response.json()["no_longer_resolving"] == 1
+
+
+def test_dns_inserts_in_scope_hosts_and_ignores_out_of_scope(
+    client, auth, db
+) -> None:
+    program_id = make_program(db, stages=("subdomains", "dns"))
+    job_id = make_job(db, program_id, status="running", stages=("dns",))
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/results",
+        headers=auth,
+        json={
+            "dns": [
+                {
+                    "hostname": "unknown.example.com",
+                    "resolved": True,
+                    "ips": ["1.2.3.4"],
+                },
+                {
+                    "hostname": "evil.com",
+                    "resolved": True,
+                    "ips": ["1.2.3.4"],
+                },
+                {"hostname": "not a hostname", "resolved": True},
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["checked"] == 1
+    assert response.json()["ignored"] == 2
+    rows = db.execute(
+        "SELECT hostname, sources, resolved, dns_checked_at "
+        "FROM subdomains WHERE program_id = %s",
+        (program_id,),
+    ).fetchall()
+    assert len(rows) == 1
+    hostname, sources, resolved, dns_checked_at = rows[0]
+    assert hostname == "unknown.example.com"
+    assert sources == ["dns"]
+    assert resolved is True
+    assert dns_checked_at is not None
+
+
+def test_dns_failure_completes_the_job_without_checking_hosts(
+    client, auth, db
+) -> None:
+    program_id = make_program(db, stages=("subdomains", "dns"))
+    job_id = make_job(db, program_id, status="running", stages=("dns",))
+    seed_subdomain(
+        db,
+        program_id,
+        "www.example.com",
+        ips=("1.2.3.4",),
+        resolved=True,
+        last_resolved_at="1 day",
+        dns_checked_at="1 day",
+    )
+    dns_checked_at = db.execute(
+        "SELECT dns_checked_at FROM subdomains "
+        "WHERE program_id = %s AND hostname = %s",
+        (program_id, "www.example.com"),
+    ).fetchone()[0]
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/results",
+        headers=auth,
+        json={
+            "dns": [],
+            "raw": {"dns": {"status": "error", "error": "dnsx is not installed"}},
+        },
+    )
+
+    assert response.status_code == 200
+    status, error, newly_resolved, no_longer_resolving = db.execute(
+        "SELECT status, error, newly_resolved, no_longer_resolving "
+        "FROM jobs WHERE id = %s",
+        (job_id,),
+    ).fetchone()
+    assert status == "done"
+    assert error == "dnsx is not installed"
+    assert (newly_resolved, no_longer_resolving) == (0, 0)
+
+    row = db.execute(
+        "SELECT dns_checked_at, resolved, ips FROM subdomains "
+        "WHERE program_id = %s AND hostname = %s",
+        (program_id, "www.example.com"),
+    ).fetchone()
+    assert row[0] == dns_checked_at
+    assert row[1] is True
+    assert row[2] == ["1.2.3.4"]
+
+
+def test_dns_results_are_idempotent(client, auth, db) -> None:
+    program_id = make_program(db, stages=("subdomains", "dns"))
+    seed_subdomain(db, program_id, "www.example.com")
+    first_seen, last_seen = db.execute(
+        "SELECT first_seen, last_seen FROM subdomains "
+        "WHERE program_id = %s AND hostname = %s",
+        (program_id, "www.example.com"),
+    ).fetchone()
+
+    payload = {
+        "dns": [
+            {
+                "hostname": "www.example.com",
+                "resolved": True,
+                "ips": ["1.2.3.4"],
+            }
+        ]
+    }
+    first_job = make_job(db, program_id, status="running", stages=("dns",))
+    assert (
+        client.post(
+            f"/worker/jobs/{first_job}/results", headers=auth, json=payload
+        ).status_code
+        == 200
+    )
+    second_job = make_job(db, program_id, status="running", stages=("dns",))
+    assert (
+        client.post(
+            f"/worker/jobs/{second_job}/results", headers=auth, json=payload
+        ).status_code
+        == 200
+    )
+
+    count, stored_first_seen, stored_last_seen = db.execute(
+        "SELECT count(*), min(first_seen), min(last_seen) FROM subdomains "
+        "WHERE program_id = %s",
+        (program_id,),
+    ).fetchone()
+    assert count == 1
+    assert stored_first_seen == first_seen
+    assert stored_last_seen == last_seen
+
+
+def test_dns_results_reject_a_pending_job(client, auth, db) -> None:
+    program_id = make_program(db, stages=("subdomains", "dns"))
+    job_id = make_job(db, program_id, status="pending", stages=("dns",))
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/results",
+        headers=auth,
+        json={"dns": []},
+    )
+
+    assert response.status_code == 409
+
+
+def test_dns_results_unknown_job_returns_404(client, auth, db) -> None:
+    response = client.post(
+        "/worker/jobs/999999/results", headers=auth, json={"dns": []}
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "job not found"}
+

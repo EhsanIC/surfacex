@@ -19,7 +19,7 @@ import { EmptyState } from "@/components/molecules/empty-state"
 import { StatusBadge } from "@/components/molecules/status-badge"
 import { TagList } from "@/components/molecules/tag-list"
 import { ApiError, apiFetch, errorMessage } from "@/lib/api"
-import type { Job, Program } from "@/lib/types"
+import type { Job, JobStage, Program } from "@/lib/types"
 
 type QueueTableProps = {
   programs: Program[]
@@ -31,6 +31,18 @@ type QueueTableProps = {
 type RowMessage = {
   text: string
   variant: "destructive" | "success"
+}
+
+const STAGE_LABELS: Record<JobStage, string> = {
+  subdomains: "Subdomain discovery",
+  dns: "DNS resolution",
+}
+
+function enabledStages(program: Program): JobStage[] {
+  const stages = program.enabled_stages.filter(
+    (stage): stage is JobStage => stage === "subdomains" || stage === "dns"
+  )
+  return stages.length > 0 ? stages : ["subdomains"]
 }
 
 function activeJob(jobs: Job[], programId: number, domain: string) {
@@ -49,6 +61,7 @@ export function QueueTable({
   onQueued,
 }: QueueTableProps) {
   const [selected, setSelected] = useState<Record<number, string>>({})
+  const [selectedStage, setSelectedStage] = useState<Record<number, JobStage>>({})
   const [submitting, setSubmitting] = useState<number | null>(null)
   const [messages, setMessages] = useState<Record<number, RowMessage>>({})
 
@@ -80,11 +93,18 @@ export function QueueTable({
     return selected[program.id] ?? program.scope[0] ?? ""
   }
 
+  function stageFor(program: Program): JobStage {
+    const enabled = enabledStages(program)
+    const chosen = selectedStage[program.id]
+    return chosen && enabled.includes(chosen) ? chosen : enabled[0]
+  }
+
   async function queue(program: Program) {
     const domain = domainFor(program)
     if (!domain) {
       return
     }
+    const stage = stageFor(program)
 
     setSubmitting(program.id)
     setMessages((current) => {
@@ -96,11 +116,15 @@ export function QueueTable({
     try {
       await apiFetch<Job>("/jobs", {
         method: "POST",
-        body: JSON.stringify({ program_id: program.id, domain }),
+        body: JSON.stringify({ program_id: program.id, domain, stage }),
       })
       setMessages((current) => ({
         ...current,
-        [program.id]: { text: "Scan queued.", variant: "success" },
+        [program.id]: {
+          text:
+            stage === "dns" ? "DNS job queued." : "Discovery job queued.",
+          variant: "success",
+        },
       }))
       await onQueued()
     } catch (cause) {
@@ -130,6 +154,8 @@ export function QueueTable({
       <TableBody>
         {programs.map((program) => {
           const domain = domainFor(program)
+          const stage = stageFor(program)
+          const enabled = enabledStages(program)
           const active = activeJob(jobs, program.id, domain)
           const message = messages[program.id]
           const busy = submitting === program.id
@@ -160,7 +186,25 @@ export function QueueTable({
               </TableCell>
               <TableCell>
                 <div className="flex flex-col items-end gap-1.5">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    <Select
+                      value={stage}
+                      onChange={(event) =>
+                        setSelectedStage((current) => ({
+                          ...current,
+                          [program.id]: event.target.value as JobStage,
+                        }))
+                      }
+                      disabled={enabled.length < 2}
+                      aria-label={`Stage for ${program.name}`}
+                      className="w-40"
+                    >
+                      {enabled.map((value) => (
+                        <option key={value} value={value}>
+                          {STAGE_LABELS[value]}
+                        </option>
+                      ))}
+                    </Select>
                     <Select
                       value={domain}
                       onChange={(event) =>

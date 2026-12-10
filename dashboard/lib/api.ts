@@ -1,4 +1,6 @@
 const API_BASE = "/api/backend"
+const UNREACHABLE_MESSAGE =
+  "Cannot reach the API. Check that the FastAPI server is running."
 
 type ErrorDetail =
   | string
@@ -54,11 +56,13 @@ export async function apiFetch<T>(
       headers,
     })
   } catch {
-    throw new ApiError(
-      0,
-      "Cannot reach the API. Check that the FastAPI server is running."
-    )
+    throw new ApiError(0, UNREACHABLE_MESSAGE)
   }
+
+  // A dead rewrite target makes Next.js answer with a plain-text 5xx page.
+  // FastAPI always answers with JSON, so a non-JSON 5xx is a proxy failure.
+  const contentType = response.headers.get("content-type") ?? ""
+  const isJson = contentType.toLowerCase().includes("application/json")
 
   const text = await response.text()
   let data: unknown = null
@@ -71,6 +75,10 @@ export async function apiFetch<T>(
   }
 
   if (!response.ok) {
+    if (!isJson && response.status >= 500) {
+      throw new ApiError(0, UNREACHABLE_MESSAGE)
+    }
+
     if (
       response.status === 401 &&
       path !== "/auth/login" &&

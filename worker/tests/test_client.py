@@ -172,3 +172,18 @@ class TestApiClient:
 
         with pytest.raises(NotFound):
             client.next_job()
+
+    def test_get_job_hostnames_returns_the_list(self):
+        client, session, _ = make_client(
+            [FakeResponse(200, {"hostnames": ["www.example.com"]})]
+        )
+
+        assert client.get_job_hostnames(9) == ["www.example.com"]
+        method, url, _ = session.calls[0]
+        assert method == "GET"
+        assert url == "https://api.surfacex.test/worker/jobs/9/hostnames"
+
+    def test_get_job_hostnames_missing_key_is_empty(self):
+        client, _, _ = make_client([FakeResponse(200, {})])
+
+        assert client.get_job_hostnames(9) == []

@@ -2,7 +2,7 @@
 
 ## Goal
 
-Subdomain discovery, end to end. A user creates a program with a scope, starts a scan from the dashboard, a worker finds subdomains, the API validates and stores them, and the dashboard shows the results with a "new since last scan" marker.
+Subdomain discovery and DNS resolution, end to end. A user creates a program with a scope, starts a scan from the dashboard, a worker finds subdomains, the API validates and stores them, and the dashboard shows the results with a "new since last scan" marker. DNS is a second, separately queued job: the worker resolves the stored hostnames and the dashboard shows which ones answer.
 
 **First milestone:** insert one job manually, run the worker, and see subdomains appear in the database.
 
@@ -10,10 +10,10 @@ Subdomain discovery, end to end. A user creates a program with a scope, starts a
 
 ## Not in the MVP
 
-- Core later stages: DNS, HTTP probing, port checks, Nuclei.
+- Core later stages: HTTP probing, port checks, Nuclei.
   - Guard reference: DNS was `shuffledns` + `dnsx` A records; HTTP was
     `httpx --ports 443`; there was no port scanner; Nuclei ran on stored HTTP
-    URLs.
+    URLs. SurfaceX ships DNS as a separate stage.
 - Extra post-MVP stages and integrations: DNS brute force with wildcard
   filtering, HTTP enrichment (favicon, headers, final URL, redirect chain),
   c99 manual import, and Telegram alerts. See `ARCHITECTURE.md`.
@@ -56,6 +56,8 @@ and the extra stages are documented in
 - program_id
 - hostname
 - sources (`TEXT[]`)
+- ips (`TEXT[]`), cname, resolved
+- last_resolved_at (last successful answer), dns_checked_at (last DNS attempt)
 - first_seen
 - last_seen
 - raw (`JSONB`)
@@ -85,6 +87,8 @@ and the extra stages are documented in
   - run the write steps in one transaction
   - return `{ "status": "ok", "found": N, "new": N, "updated": N, "dropped": N }`; the counts always satisfy `found = new + updated + dropped` (`dropped` is out-of-scope only, invalid hostnames are logged and not counted)
 - [x] `POST /worker/jobs/{id}/fail`: mark the job `failed` and store the error message
+- [x] `GET /worker/jobs/{id}/hostnames`: stored hostnames for a running DNS job
+- [x] DNS results in `POST /worker/jobs/{id}/results`: one entry per host, `dns_checked_at` for every checked host, `last_resolved_at` only on success; a dnsx failure completes the job with `jobs.error` and changes no host
 - [x] Re-queue jobs stuck in `running` for too long
 
 ### Dashboard endpoints
@@ -94,6 +98,7 @@ and the extra stages are documented in
 - [x] `POST /jobs` (create a scan job)
 - [x] `GET /jobs` and `GET /jobs/{id}`
 - [x] `GET /programs/{id}/subdomains` with a "new since last scan" filter
+- [x] `GET /programs/{id}/dns-summary`: DNS totals, latest deltas, and the last DNS error
 - [x] Basic login: a single admin user from an environment variable
 - [x] `GET /auth/me` and `POST /auth/logout` for dashboard session handling
 
@@ -120,6 +125,8 @@ and the extra stages are documented in
 - [x] Light cleaning: lowercase, strip `*.` and trailing dots, dedupe within the run
 - [x] Tag each result with its source (the API attaches the job ID)
 - [x] Post results with the raw per-source run details
+- [x] Run `dnsx` as a separate stage: hostnames on stdin, A/AAAA/CNAME JSONL, wildcard filtering, validated and scoped input
+- [x] A dnsx failure posts an error summary and completes the job without marking hosts unresolved
 - [x] On failure, post to `/worker/jobs/{id}/fail` with the error
 - [x] Retry with backoff on network errors so results are not lost
 
@@ -329,3 +336,8 @@ Compare secrets in constant time. Use secrets.compare_digest for both the worker
 Check cookie settings and where the dashboard calls the API. Set HttpOnly, Secure and SameSite=Lax. If the Next.js dashboard and the API are on different domains, cross-site cookies get awkward and CSRF becomes a real risk. The easiest fix is to proxy API calls through Next.js (rewrites or route handlers) so the browser only ever talks to one origin.
 Rate-limit /auth/login. Even a simple in-memory counter per IP is enough for the MVP.
 Check job state in the worker routes. results and fail should only work on a job that is currently running, so a replayed or buggy worker call can't overwrite finished data. This is integrity rather than auth, but it matters for the worker.
+
+## Gotchas
+- Rate limit: 5 failed logins per IP in 5 minutes → 429. It's in-memory, so restart the API to reset.
+- Login doesn't touch the DB. POST /auth/login only checks env credentials, so it succeeds even if Neon is asleep/unreachable — but /programs will then fail. Hit GET /health first to confirm the API is up.
+- Weak credentials: admin/admin plus DEMO_MODE=true is fine locally, but change both before any deploy.

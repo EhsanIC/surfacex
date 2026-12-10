@@ -31,7 +31,7 @@ export default function QueuePage() {
     <div className="space-y-6">
       <PageHeader
         title="Queue a scan"
-        description="Pick a program and domain, then queue subdomain discovery for the worker."
+        description="Pick a program, domain, and stage, then queue the job for the worker."
         actions={
           <Button
             variant="outline"

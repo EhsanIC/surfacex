@@ -10,13 +10,23 @@ import {
 } from "@/components/atoms/table"
 import { EmptyState } from "@/components/molecules/empty-state"
 import { SourceBadges } from "@/components/molecules/source-badges"
-import { formatDate } from "@/lib/format"
+import { formatDate, formatIps } from "@/lib/format"
 import type { Subdomain } from "@/lib/types"
 
 type SubdomainsTableProps = {
   subdomains: Subdomain[]
   loading: boolean
   newOnly: boolean
+}
+
+function DnsBadge({ subdomain }: { subdomain: Subdomain }) {
+  if (!subdomain.dns_checked_at) {
+    return <Badge variant="muted">Not checked</Badge>
+  }
+  if (subdomain.resolved) {
+    return <Badge variant="success">Resolves</Badge>
+  }
+  return <Badge variant="warning">No DNS record</Badge>
 }
 
 export function SubdomainsTable({
@@ -41,7 +51,7 @@ export function SubdomainsTable({
         description={
           newOnly
             ? "The latest completed scan did not discover any new hostnames."
-            : "Queue a scan and wait for the worker to post results."
+            : "Queue a discovery job and wait for the worker to post results."
         }
       />
     )
@@ -53,9 +63,12 @@ export function SubdomainsTable({
         <TableRow>
           <TableHead>Hostname</TableHead>
           <TableHead>Sources</TableHead>
+          <TableHead>DNS</TableHead>
+          <TableHead>IPs</TableHead>
+          <TableHead>CNAME</TableHead>
           <TableHead>First seen</TableHead>
           <TableHead>Last seen</TableHead>
-          <TableHead>Status</TableHead>
+          <TableHead>Last resolved</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -63,9 +76,23 @@ export function SubdomainsTable({
           <TableRow key={subdomain.id}>
             <TableCell className="font-mono text-xs">
               {subdomain.hostname}
+              {subdomain.is_new ? (
+                <Badge variant="success" className="ml-2">
+                  New
+                </Badge>
+              ) : null}
             </TableCell>
             <TableCell>
               <SourceBadges sources={subdomain.sources} />
+            </TableCell>
+            <TableCell>
+              <DnsBadge subdomain={subdomain} />
+            </TableCell>
+            <TableCell className="font-mono text-xs text-muted-foreground">
+              {formatIps(subdomain.ips)}
+            </TableCell>
+            <TableCell className="font-mono text-xs text-muted-foreground">
+              {subdomain.cname ?? "—"}
             </TableCell>
             <TableCell className="whitespace-nowrap text-muted-foreground">
               {formatDate(subdomain.first_seen)}
@@ -73,12 +100,8 @@ export function SubdomainsTable({
             <TableCell className="whitespace-nowrap text-muted-foreground">
               {formatDate(subdomain.last_seen)}
             </TableCell>
-            <TableCell>
-              {subdomain.is_new ? (
-                <Badge variant="success">New</Badge>
-              ) : (
-                <Badge variant="muted">Seen</Badge>
-              )}
+            <TableCell className="whitespace-nowrap text-muted-foreground">
+              {formatDate(subdomain.last_resolved_at)}
             </TableCell>
           </TableRow>
         ))}

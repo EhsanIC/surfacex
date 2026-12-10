@@ -8,8 +8,10 @@ from stages.subdomains import AllSourcesFailed
 
 
 class FakeClient:
-    def __init__(self, jobs):
+    def __init__(self, jobs, hostnames=None):
         self.jobs = list(jobs)
+        self.hostnames = list(hostnames or [])
+        self.hostname_calls = []
         self.results = []
         self.fails = []
 
@@ -21,12 +23,21 @@ class FakeClient:
             raise item
         return item
 
+    def get_job_hostnames(self, job_id):
+        self.hostname_calls.append(job_id)
+        return list(self.hostnames)
+
     def post_results(self, job_id, payload):
         self.results.append((job_id, payload))
-        return {"status": "ok", "found": 1, "new": 1, "updated": 0, "dropped": 0}
+        return {"status": "ok"}
 
     def post_fail(self, job_id, error):
         self.fails.append((job_id, error))
+
+
+class FakeRunner:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
 
 
 def settings(**overrides):
@@ -35,6 +46,12 @@ def settings(**overrides):
         "source_delay": 0.0,
         "error_backoff_seconds": 5.0,
         "poll_interval": 1.0,
+        "dnsx_bin": "dnsx",
+        "dnsx_threads": 100,
+        "dnsx_rate_limit": 200,
+        "dnsx_retry": 2,
+        "dnsx_resolvers": "/tmp/resolvers.txt",
+        "dnsx_timeout": 30.0,
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -48,6 +65,24 @@ def payload():
             "domain": "example.com",
             "sources": {"crtsh": {"count": 1}},
         },
+    }
+
+
+def dns_payload():
+    return {
+        "stages_ran": ["dns"],
+        "dns": [
+            {"hostname": "www.example.com", "resolved": True, "ips": ["1.2.3.4"]}
+        ],
+        "raw": {"dns": {"status": "ok", "checked": 1, "resolved": 1}},
+    }
+
+
+def dns_error_payload():
+    return {
+        "stages_ran": ["dns"],
+        "dns": [],
+        "raw": {"dns": {"status": "error", "error": "dnsx exited 1"}},
     }
 
 
@@ -124,14 +159,28 @@ class TestRunForever:
             raise AssertionError("stage must not run")
 
         monkeypatch.setattr(main, "run_subdomains_stage", fake_stage)
-        client = FakeClient([job(stages=["dns"])])
+        client = FakeClient([job(stages=["ports"])])
 
         main.run_forever(
             client, settings(), [], sleep=lambda _: None, once=True
         )
 
         assert client.results == []
-        assert client.fails == [(12, "unsupported stages: dns")]
+        assert client.fails == [(12, "unsupported stages: ports")]
+
+    def test_multiple_stages_fail_without_running_either(self, monkeypatch):
+        def fake_stage(*args, **kwargs):
+            raise AssertionError("stage must not run")
+
+        monkeypatch.setattr(main, "run_subdomains_stage", fake_stage)
+        monkeypatch.setattr(main, "run_dns_stage", fake_stage)
+        client = FakeClient([job(stages=["subdomains", "dns"])])
+
+        main.run_forever(
+            client, settings(), [], sleep=lambda _: None, once=True
+        )
+
+        assert client.fails == [(12, "unsupported stages: subdomains, dns")]
 
     def test_all_sources_failed_fails_job(self, monkeypatch):
         def fake_stage(*args, **kwargs):
@@ -183,3 +232,50 @@ class TestRunForever:
         )
 
         assert sleeps == [5.0, 1.0]
+
+
+class TestDnsJob:
+    def test_dns_job_fetches_hostnames_and_posts_results(self, monkeypatch):
+        calls = []
+
+        def fake_stage(domain, hostnames, runner):
+            calls.append((domain, hostnames, runner))
+            return dns_payload()
+
+        monkeypatch.setattr(main, "run_dns_stage", fake_stage)
+        monkeypatch.setattr(main, "DnsxRunner", FakeRunner)
+        client = FakeClient(
+            [job(stages=["dns"])],
+            hostnames=["www.example.com", "api.example.com"],
+        )
+
+        main.run_forever(
+            client, settings(), [], sleep=lambda _: None, once=True
+        )
+
+        assert client.hostname_calls == [12]
+        domain, hostnames, runner = calls[0]
+        assert domain == "example.com"
+        assert hostnames == ["www.example.com", "api.example.com"]
+        assert runner.kwargs["binary"] == "dnsx"
+        assert runner.kwargs["threads"] == 100
+        assert runner.kwargs["rate_limit"] == 200
+        assert runner.kwargs["retry"] == 2
+        assert runner.kwargs["timeout"] == 30.0
+        assert client.results == [(12, dns_payload())]
+        assert client.fails == []
+
+    def test_dns_error_still_completes_with_no_entries(self, monkeypatch):
+        def fake_stage(domain, hostnames, runner):
+            return dns_error_payload()
+
+        monkeypatch.setattr(main, "run_dns_stage", fake_stage)
+        monkeypatch.setattr(main, "DnsxRunner", FakeRunner)
+        client = FakeClient([job(stages=["dns"])], hostnames=["www.example.com"])
+
+        main.run_forever(
+            client, settings(), [], sleep=lambda _: None, once=True
+        )
+
+        assert client.results == [(12, dns_error_payload())]
+        assert client.fails == []

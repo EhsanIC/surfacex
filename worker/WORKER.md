@@ -48,7 +48,7 @@ subfinder binary all use the same interface.
 | `database/db.py` upserts (`Subdomains`) | `client.py` -> `POST /worker/jobs/{id}/results` |
 | `config.py` | `config.py` (environment only) |
 | `log/logger.py` | stdlib `logging` to stdout |
-| `ns/guard_ns*.py` | future DNS stage: `shuffledns` wildcard filter + `dnsx` A records; not TCP |
+| `ns/guard_ns*.py` | `dnsx.py` + `stages/dns.py`: validated hostnames on stdin, `dnsx -auto-wildcard -json`; not TCP |
 | `http/guard_http*.py` | future HTTP stage: `httpx --ports 443`; stores tech, title, status, headers, url, final_url, favicon |
 | `database/db.py` models (`LiveSubdomains`, `http`) | future API tables |
 | `nuclei/guard_nuclei_all.py` | future vulnerability stage; reads stored HTTP URLs |
@@ -495,7 +495,8 @@ Define "valid hostname" explicitly:
 
 ## 10. Subdomain stage
 
-`stages/__init__.py` defines `SUPPORTED_STAGES = {"subdomains"}`.
+`stages/__init__.py` defines `SUPPORTED_STAGES = {"subdomains", "dns"}`. A job
+runs exactly one of them; the queue chooses which.
 
 `stages/subdomains.py` should:
 
@@ -506,12 +507,31 @@ Define "valid hostname" explicitly:
    `AllSourcesFailed`; `main.py` turns it into `/fail`.
 4. Merge hosts and source tags; send `sources` arrays in the payload.
 5. Return `stages_ran=["subdomains"]`, the subdomain list, and the `raw`
-   summary (including `unsupported_stages` when the job asked for more).
+   summary.
 
-When a job requests both supported and unsupported stages, run the supported
-ones and complete the job. Fail only when **none** of the requested stages are
-supported. `raw.unsupported_stages` is stored, but the dashboard does not show
-it yet; v1 accepts that gap.
+Discovery never queues a DNS job. To resolve hostnames, queue a separate job
+with the `dns` stage from the dashboard's Queue page.
+
+## 10b. DNS stage
+
+`main.py` builds one `DnsxRunner` per DNS job and calls
+`stages/dns.py:run(domain, hostnames, runner)`.
+
+1. Fetch hostnames with `GET /worker/jobs/{id}/hostnames`.
+2. `DnsxRunner.resolve` validates every name with `normalize_hostname`,
+   rejects option-like names (leading `-`), drops out-of-domain names, and
+   sends the rest on stdin.
+3. Args are a list, never a shell string:
+   `dnsx -l - -a -aaaa -cname -resp -json -silent -auto-wildcard
+   -r <resolvers> -t <threads> -rl <rate> -retry <retry>`.
+   No `-d`, no `-wd`.
+4. Any valid JSONL line means the host resolved, even without A/AAAA/CNAME.
+   Hosts missing from the output are emitted as `resolved=false`.
+5. Emit exactly one entry per accepted hostname so the API can set
+   `dns_checked_at` for every checked host.
+6. On `DnsxError`, return `dns=[]` and
+   `raw={"dns": {"status": "error", "error": ...}}`. The job still completes;
+   no host's `dns_checked_at`, `ips`, `cname`, or `last_resolved_at` changes.
 
 ## 11. Main loop
 
@@ -552,6 +572,12 @@ python main.py --once   # claim at most one job, then exit (manual testing)
 | `VIRUSTOTAL_LIMIT` | `40` | First-page size |
 | `SUBFINDER_BIN` | `subfinder` | Name or full path to the executable |
 | `SUBFINDER_TIMEOUT_SECONDS` | `90` | Hard subprocess timeout |
+| `DNSX_BIN` | `dnsx` | Name or full path to the executable |
+| `DNSX_THREADS` | `100` | dnsx worker threads |
+| `DNSX_RATE_LIMIT` | `200` | dnsx queries per second |
+| `DNSX_RETRY` | `2` | dnsx retries per name |
+| `DNSX_TIMEOUT_SECONDS` | `120` | Hard dnsx subprocess timeout |
+| `DNSX_RESOLVERS_FILE` | `resolvers.txt` | Resolver list, relative to `worker/` by default |
 | `CRTSH_BASE_URL` | `https://crt.sh` | Override for tests/failure drills |
 | `CRTSH_MAX_BYTES` | `20971520` | Abort larger crt.sh responses (20 MiB) |
 | `API_TIMEOUT_SECONDS` | `30` | API request timeout |
@@ -721,7 +747,7 @@ Keep each commit green. Run the full worker suite before each commit.
 
 ## 19. Out of scope for v1
 
-- Core later stages: DNS, HTTP probing, ports, and nuclei.
+- Core later stages: HTTP probing, ports, and nuclei.
 - Extra post-MVP stages and integrations: DNS brute force with wildcard
   filtering, HTTP enrichment (favicon, headers, final URL, redirect chain),
   c99 manual import, and Telegram alerts. See `ARCHITECTURE.md`.

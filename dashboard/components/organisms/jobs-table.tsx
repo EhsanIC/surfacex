@@ -44,6 +44,7 @@ export function JobsTable({ jobs, loading }: JobsTableProps) {
           <TableHead>Job</TableHead>
           <TableHead>Program</TableHead>
           <TableHead>Domain</TableHead>
+          <TableHead>Stage</TableHead>
           <TableHead>Status</TableHead>
           <TableHead>Counts</TableHead>
           <TableHead>Started</TableHead>
@@ -59,12 +60,16 @@ export function JobsTable({ jobs, loading }: JobsTableProps) {
               {job.program_name}
             </TableCell>
             <TableCell className="font-mono text-xs">{job.domain}</TableCell>
+            <TableCell className="whitespace-nowrap">
+              {job.stages.join(", ") || "—"}
+            </TableCell>
             <TableCell>
               <StatusBadge status={job.status} />
             </TableCell>
             <TableCell className="whitespace-nowrap text-muted-foreground">
-              F {formatNumber(job.found)} · N {formatNumber(job.new)} · U{" "}
-              {formatNumber(job.updated)} · D {formatNumber(job.dropped)}
+              {job.stages.includes("dns")
+                ? `R ${formatNumber(job.newly_resolved)} · No longer ${formatNumber(job.no_longer_resolving)}`
+                : `F ${formatNumber(job.found)} · N ${formatNumber(job.new)} · U ${formatNumber(job.updated)} · D ${formatNumber(job.dropped)}`}
             </TableCell>
             <TableCell className="whitespace-nowrap text-muted-foreground">
               {formatDate(job.started_at)}
@@ -73,7 +78,11 @@ export function JobsTable({ jobs, loading }: JobsTableProps) {
               {formatDate(job.finished_at)}
             </TableCell>
             <TableCell
-              className="max-w-56 truncate text-destructive"
+              className={
+                job.error && job.status === "done"
+                  ? "max-w-56 truncate text-amber-700 dark:text-amber-300"
+                  : "max-w-56 truncate text-destructive"
+              }
               title={job.error ?? undefined}
             >
               {job.error ?? "—"}

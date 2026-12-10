@@ -144,8 +144,9 @@ after the MVP and the core later stages work.
 
 ## API contract (first version)
 
-- `GET /worker/jobs/next` returns a pending job (domain, enabled stages, and limits such as ports and rate) and marks it `running`.
-- `POST /worker/jobs/{id}/results` receives results for the stages that ran (subdomains, DNS, HTTP, ports, findings) plus raw output, then marks the job `done`.
+- `GET /worker/jobs/next` returns a pending job (domain, enabled stages, and limits such as ports and rate) and marks it `running`. A job carries exactly one stage.
+- `POST /worker/jobs/{id}/results` receives results for the one stage that ran (`subdomains` or `dns`) plus raw output, then marks the job `done`. It never queues a follow-up job.
+- `GET /worker/jobs/{id}/hostnames` returns the stored hostnames for a running DNS job's domain.
 - Worker authentication uses a long random token sent in a header. Keep it separate from user logins so it can be revoked on its own.
 - Dashboard authentication uses `POST /auth/login`, `GET /auth/me`, and `POST /auth/logout` with a signed HttpOnly session cookie.
 - Dashboard data uses `GET/POST /programs`, `GET/POST /jobs`, `GET /jobs/{id}`, and `GET /programs/{id}/subdomains?new=true`.
@@ -252,7 +253,7 @@ Develop and test locally first, commit and push to GitHub from the start, then d
 2. API with auth and the two worker endpoints.
 3. Worker (crt.sh first, then the keyless source modules and optional subfinder, with timeouts, retry with backoff, and sleep between polls).
 4. Dashboard: programs, scan jobs, results, and a "new since last scan" view.
-5. Later stages, one at a time: DNS, HTTP probing, limited port checks, then opt-in vulnerability checks. Scraping and scheduling come after that.
+5. Later stages, one at a time: HTTP probing, limited port checks, then opt-in vulnerability checks. Scraping and scheduling come after that.
 6. Extra stages and integrations after those: DNS brute force, HTTP enrichment, c99 import, Telegram alerts. See [Extra stages and integrations](#extra-stages-and-integrations-post-mvp).
 
 **First milestone:** insert one job manually, run the worker, and see subdomains appear in the database.
@@ -261,8 +262,9 @@ Develop and test locally first, commit and push to GitHub from the start, then d
 
 - API is built: admin session auth, worker token auth, programs/jobs/subdomains, and stuck-job recovery.
 - Worker is built: poll loop, shared HTTP source helper, five keyless HTTP sources, optional Chaos/VirusTotal, an optional subfinder module, crt.sh, sequential source runner, multi-source results, and unit tests.
-- Dashboard is next: programs, scan jobs, results, and the "new since last scan" view.
-- DNS, HTTP probing, ports, and vulnerabilities remain deferred. `crtsh_pg`, `--drain`, and Task Scheduler setup are separate later milestones.
+- Dashboard is built: programs, jobs, results, DNS summary, and the "new since last scan" view.
+- DNS is built as a separate queued stage: `worker/dnsx.py`, `worker/stages/dns.py`, `POST /worker/jobs/{id}/results` with `dns`, and per-host `ips`, `cname`, `resolved`, `last_resolved_at`, and `dns_checked_at`.
+- HTTP probing, ports, and vulnerabilities remain deferred. `crtsh_pg`, `--drain`, and Task Scheduler setup are separate later milestones.
 - Extra stages and integrations are documented but not scheduled: DNS brute force, HTTP enrichment, c99 import, and Telegram alerts.
 
 ## Safety and scope

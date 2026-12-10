@@ -14,6 +14,17 @@ WORKER_TOKEN = setting("WORKER_TOKEN")
 ADMIN_USERNAME = setting("ADMIN_USERNAME")
 ADMIN_PASSWORD = setting("ADMIN_PASSWORD")
 
+# Optional local-only account for showing the dashboard UI. It is disabled
+# unless DEMO_MODE is explicitly on and never replaces the real admin check.
+DEMO_MODE = setting("DEMO_MODE").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+DEMO_USERNAME = setting("DEMO_USERNAME")
+DEMO_PASSWORD = setting("DEMO_PASSWORD")
+
 
 def require_worker(request: Request) -> None:
     """Require the shared worker token in ``x-worker-token``."""
@@ -32,10 +43,26 @@ def require_admin(request: Request) -> None:
         raise HTTPException(status_code=401, detail="admin login required")
 
 
-def verify_credentials(username: str, password: str) -> bool:
-    """Timing-safe check against the single admin user from the environment."""
-    if not ADMIN_USERNAME or not ADMIN_PASSWORD:
+def _matches(
+    username: str,
+    password: str,
+    expected_username: str,
+    expected_password: str,
+) -> bool:
+    """Timing-safe credentials check that rejects missing configuration."""
+    if not expected_username or not expected_password:
         return False
     return secrets.compare_digest(
-        username, ADMIN_USERNAME
-    ) & secrets.compare_digest(password, ADMIN_PASSWORD)
+        username, expected_username
+    ) & secrets.compare_digest(password, expected_password)
+
+
+def verify_credentials(username: str, password: str) -> bool:
+    """Check the real admin, plus the optional local demo account."""
+    admin_ok = _matches(
+        username, password, ADMIN_USERNAME, ADMIN_PASSWORD
+    )
+    demo_ok = DEMO_MODE and _matches(
+        username, password, DEMO_USERNAME, DEMO_PASSWORD
+    )
+    return admin_ok or demo_ok

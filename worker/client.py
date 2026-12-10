@@ -75,6 +75,11 @@ class ApiClient:
             return None
         return response.json()
 
+    def get_job_hostnames(self, job_id: int) -> list[str]:
+        """Stored hostnames for a running DNS job's domain."""
+        response = self._request("GET", f"/worker/jobs/{job_id}/hostnames")
+        return list(response.json().get("hostnames", []))
+
     def post_results(self, job_id: int, payload: dict) -> dict:
         """Post results. A 409 means this worker no longer owns the job."""
         try:

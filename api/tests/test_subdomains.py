@@ -100,6 +100,24 @@ def test_rows_without_a_discovery_job_are_not_new(admin, db) -> None:
     assert only_new == []
 
 
+def test_subdomain_output_includes_dns_fields(admin, db) -> None:
+    program_id = make_program(admin)
+    db.execute(
+        "INSERT INTO subdomains "
+        "(program_id, hostname, ips, cname, resolved, "
+        " last_resolved_at, dns_checked_at) "
+        "VALUES (%s, %s, %s, %s, %s, now(), now())",
+        (program_id, "www.example.com", ["1.2.3.4"], "example.com", True),
+    )
+
+    row = admin.get(f"/programs/{program_id}/subdomains").json()[0]
+    assert row["ips"] == ["1.2.3.4"]
+    assert row["cname"] == "example.com"
+    assert row["resolved"] is True
+    assert row["last_resolved_at"] is not None
+    assert row["dns_checked_at"] is not None
+
+
 def test_subdomains_are_paginated(admin, db) -> None:
     program_id = make_program(admin)
     job_id = make_done_job(db, program_id, "example.com", "0 seconds")

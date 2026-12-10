@@ -66,11 +66,11 @@ class TestSubdomainStage:
             timeout=5,
             delay=0,
             sleep=lambda _: None,
-            requested_stages=["subdomains", "dns"],
+            requested_stages=["subdomains", "ports"],
         )
 
         assert payload["stages_ran"] == ["subdomains"]
-        assert payload["raw"]["unsupported_stages"] == ["dns"]
+        assert payload["raw"]["unsupported_stages"] == ["ports"]
 
     def test_all_sources_failed_raises(self):
         sources = [

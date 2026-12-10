@@ -12,9 +12,11 @@ import { PageHeader } from "@/components/molecules/page-header"
 import { Pagination } from "@/components/molecules/pagination"
 import { SectionHeader } from "@/components/molecules/section-header"
 import { JobsTable } from "@/components/organisms/jobs-table"
+import { DnsSummaryCard } from "@/components/organisms/dns-summary-card"
 import { ProgramScopeForm } from "@/components/organisms/program-scope-form"
 import { StartScanForm } from "@/components/organisms/start-scan-form"
 import { SubdomainsTable } from "@/components/organisms/subdomains-table"
+import { useDnsSummary } from "@/hooks/use-dns-summary"
 import { useJobs } from "@/hooks/use-jobs"
 import { usePrograms } from "@/hooks/use-programs"
 import { useSubdomains } from "@/hooks/use-subdomains"
@@ -50,11 +52,21 @@ export function ProgramDetail({ programId }: { programId: number }) {
     offset,
     refreshInterval: hasActiveJobs ? 3000 : 15000,
   })
+  const {
+    summary: dnsSummary,
+    loading: dnsLoading,
+    error: dnsError,
+    reload: reloadDnsSummary,
+  } = useDnsSummary(programId, hasActiveJobs ? 3000 : 15000)
 
   const program = programs.find((item) => item.id === programId)
 
   async function refreshAll() {
-    await Promise.all([reloadJobs(true), reloadSubdomains(true)])
+    await Promise.all([
+      reloadJobs(true),
+      reloadSubdomains(true),
+      reloadDnsSummary(true),
+    ])
   }
 
   if (programsLoading) {
@@ -110,7 +122,7 @@ export function ProgramDetail({ programId }: { programId: number }) {
         }
       />
 
-      <FormMessage message={jobsError ?? subdomainsError} />
+      <FormMessage message={jobsError ?? subdomainsError ?? dnsError} />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-8">
@@ -171,6 +183,12 @@ export function ProgramDetail({ programId }: { programId: number }) {
             programId={program.id}
             scope={program.scope}
             onStarted={refreshAll}
+          />
+
+          <DnsSummaryCard
+            summary={dnsSummary}
+            loading={dnsLoading}
+            error={dnsError}
           />
 
           <ProgramScopeForm

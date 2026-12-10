@@ -27,13 +27,17 @@ def login(payload: LoginIn, request: Request) -> dict:
     rate_limit.clear(key)
     request.session.clear()
     request.session["admin"] = True
+    request.session["username"] = payload.username
     return {"ok": True}
 
 
 @router.get("/me", dependencies=[Depends(require_admin)])
-def me() -> dict:
+def me(request: Request) -> dict:
     """Return the current dashboard identity, or 401 when logged out."""
-    return {"ok": True, "username": ADMIN_USERNAME}
+    return {
+        "ok": True,
+        "username": request.session.get("username") or ADMIN_USERNAME,
+    }
 
 
 @router.post("/logout")

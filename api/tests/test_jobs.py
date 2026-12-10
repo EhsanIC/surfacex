@@ -23,6 +23,40 @@ def test_create_job_defaults_domain_and_stages(admin, db) -> None:
     assert body["created_at"]
 
 
+def test_create_job_accepts_a_dns_stage(admin, db) -> None:
+    program_id = make_program(admin)
+
+    response = admin.post(
+        "/jobs", json={"program_id": program_id, "stage": "dns"}
+    )
+    assert response.status_code == 201
+    assert response.json()["stages"] == ["dns"]
+
+
+def test_create_job_rejects_an_unsupported_stage(admin, db) -> None:
+    program_id = make_program(admin)
+
+    response = admin.post(
+        "/jobs", json={"program_id": program_id, "stage": "ports"}
+    )
+    assert response.status_code == 422
+    assert admin.get("/jobs").json() == []
+
+
+def test_create_job_rejects_a_stage_the_program_disabled(admin, db) -> None:
+    program_id = make_program(admin)
+    db.execute(
+        "UPDATE programs SET enabled_stages = '{subdomains}' WHERE id = %s",
+        (program_id,),
+    )
+
+    response = admin.post(
+        "/jobs", json={"program_id": program_id, "stage": "dns"}
+    )
+    assert response.status_code == 400
+    assert "not enabled" in response.json()["detail"]
+
+
 def test_create_job_accepts_in_scope_domain(admin, db) -> None:
     program_id = make_program(admin)
 

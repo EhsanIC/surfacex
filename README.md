@@ -21,7 +21,7 @@ Most recon tooling is a pile of fast, noisy scripts. SurfaceX is meant to be the
 | Stage | What it does | Touches the target |
 | --- | --- | --- |
 | Subdomains | Passive discovery with subdomain.center, Anubis, HackerTarget, Cert Spotter, Wayback, subfinder, crt.sh, and optional Chaos/VirusTotal | No, third-party sources only |
-| DNS | Resolves names and reads records | DNS servers only |
+| DNS | Resolves A/AAAA/CNAME with `dnsx` as a separate queued job | DNS servers only |
 | HTTP probing | Status, title, technology | Yes, rate limited |
 | Ports | TCP connect check on allowed ports; new in SurfaceX, Guard only probed 443 | Yes, 80 and 443 by default |
 | Vulnerabilities | Nuclei with safe templates | Yes, opt-in, flagged for manual review |
@@ -125,6 +125,23 @@ The code default is `crtsh` only. `.env.example` shows the full keyless list;
 enable it only after the worker tests pass and you have done one manual run.
 Subfinder is never enabled by default.
 
+### DNS resolution
+
+DNS is a separate job, never chained after discovery. Install `dnsx` (for
+example `go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest`) and keep
+`worker/resolvers.txt` fresh. Then queue a job with the **DNS resolution** stage
+from the dashboard's Queue page. The worker reads every stored hostname for the
+program domain and posts one entry per host.
+
+Three timestamps have distinct meanings:
+
+- `last_seen` only moves when discovery finds the hostname again.
+- `last_resolved_at` only moves when DNS returns an answer.
+- `dns_checked_at` moves whenever DNS was asked, including a negative answer.
+
+A dnsx failure completes the job with an error on the DNS summary card and does
+not mark any host unresolved or change its existing answer.
+
 ### Configuration
 
 | Variable | Used by | Purpose |
@@ -152,6 +169,12 @@ Subfinder is never enabled by default.
 | `VIRUSTOTAL_LIMIT` | Worker | VirusTotal first-page size (default 40) |
 | `SUBFINDER_BIN` | Worker | Name or full path to the subfinder executable |
 | `SUBFINDER_TIMEOUT_SECONDS` | Worker | Hard subfinder subprocess timeout (default 90) |
+| `DNSX_BIN` | Worker | Name or full path to the dnsx executable (default `dnsx`) |
+| `DNSX_THREADS` | Worker | dnsx worker threads (default 100) |
+| `DNSX_RATE_LIMIT` | Worker | dnsx queries per second (default 200) |
+| `DNSX_RETRY` | Worker | dnsx retry count per name (default 2) |
+| `DNSX_TIMEOUT_SECONDS` | Worker | Hard dnsx subprocess timeout (default 120) |
+| `DNSX_RESOLVERS_FILE` | Worker | Resolver list path, relative to `worker/` (default `resolvers.txt`) |
 | `API_TIMEOUT_SECONDS` | Worker | API request timeout (default 30) |
 | `RETRY_ATTEMPTS` | Worker | Total API attempts per request (default 3) |
 | `LOG_LEVEL` | Worker | Stdout log level (default `INFO`) |
@@ -177,7 +200,8 @@ Active scanning stages should always run from a machine you control, never from 
 - [x] API with worker authentication and job endpoints
 - [x] Worker with passive subdomain discovery (nine source modules; keyless set is configurable)
 - [x] Dashboard with programs, jobs, and results
-- [ ] DNS, HTTP probing, and limited port checks
+- [x] DNS resolution as a separate queued stage (`dnsx`)
+- [ ] HTTP probing and limited port checks
 - [ ] Opt-in vulnerability checks
 - [ ] DNS brute force with wildcard filtering
 - [ ] HTTP enrichment (favicon, headers, final URL, redirect chain)

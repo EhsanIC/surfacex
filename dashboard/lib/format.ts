@@ -17,3 +17,10 @@ export function formatDate(value: string | null | undefined): string {
 export function formatNumber(value: number | null | undefined): string {
   return value === null || value === undefined ? "—" : String(value)
 }
+
+export function formatIps(values: string[] | null | undefined): string {
+  if (!values || values.length === 0) {
+    return "—"
+  }
+  return values.join(", ")
+}

@@ -75,6 +75,30 @@ function readyStagesFor(
   )
 }
 
+function pendingStagesFor(
+  program: Program,
+  jobs: Job[],
+  domain: string
+): JobStage[] {
+  return enabledStagesFor(program).filter(
+    (stage) =>
+      activeJobFor(jobs, program.id, domain, stage)?.status === "pending"
+  )
+}
+
+// A row stays selectable while it has stages queued, so queued jobs can still
+// be picked and cancelled from the sidebar.
+function isSelectableRow(
+  program: Program,
+  jobs: Job[],
+  domain: string
+): boolean {
+  return (
+    readyStagesFor(program, jobs, domain).length > 0 ||
+    pendingStagesFor(program, jobs, domain).length > 0
+  )
+}
+
 function lastDoneJobFor(
   jobs: Job[],
   programId: number,
@@ -169,6 +193,7 @@ function SelectionCheckbox({
       onChange={onChange}
       disabled={disabled}
       aria-label={label}
+      onClick={(event) => event.stopPropagation()}
       className={cn(
         "size-4 shrink-0 cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-40",
         className
@@ -238,7 +263,7 @@ export function QueueBoard({
   )
 
   const selectableVisible = visibleRows.filter(
-    (row) => readyStagesFor(row.program, jobs, row.domain).length > 0
+    (row) => isSelectableRow(row.program, jobs, row.domain)
   )
 
   const neverScannedVisible = selectableVisible.filter((row) =>
@@ -320,7 +345,7 @@ export function QueueBoard({
         const key = rowKey(program.id, domain)
         if (!checked) {
           next.delete(key)
-        } else if (readyStagesFor(program, jobs, domain).length > 0) {
+        } else if (isSelectableRow(program, jobs, domain)) {
           next.add(key)
         }
       }
@@ -597,15 +622,15 @@ export function QueueBoard({
         ) : (
           <div className="space-y-3">
             {groups.map(({ program, domains }) => {
-              const readyDomains = domains.filter(
-                (domain) => readyStagesFor(program, jobs, domain).length > 0
+              const selectableDomains = domains.filter(
+                (domain) => isSelectableRow(program, jobs, domain)
               )
               const selectedInProgram = domains.filter((domain) =>
                 selected.has(rowKey(program.id, domain))
               ).length
               const allSelected =
-                readyDomains.length > 0 &&
-                readyDomains.every((domain) =>
+                selectableDomains.length > 0 &&
+                selectableDomains.every((domain) =>
                   selected.has(rowKey(program.id, domain))
                 )
               const someSelected = selectedInProgram > 0 && !allSelected
@@ -626,7 +651,7 @@ export function QueueBoard({
                           event.target.checked
                         )
                       }
-                      disabled={readyDomains.length === 0 || busy}
+                      disabled={selectableDomains.length === 0 || busy}
                       label={`Select all ${program.name} domains`}
                     />
                     <Link
@@ -673,13 +698,18 @@ export function QueueBoard({
                       "dns"
                     )
                     const canSelect =
-                      readyStagesFor(program, jobs, domain).length > 0
+                      isSelectableRow(program, jobs, domain)
 
                     return (
                       <div
                         key={key}
+                        onClick={() => {
+                          if (!canSelect || busy) return
+                          toggleRow(key, !isSelected)
+                        }}
                         className={cn(
                           "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-t px-4 py-2.5 transition-colors hover:bg-muted/20 md:min-h-[52px] md:grid-cols-[auto_minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,auto)] md:gap-4 md:py-0",
+                          canSelect && !busy ? "cursor-pointer" : "cursor-default",
                           isSelected &&
                             "bg-primary/5 hover:bg-primary/10"
                         )}

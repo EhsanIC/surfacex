@@ -246,3 +246,31 @@ def test_delete_rejects_an_unknown_job(admin, db) -> None:
     response = admin.delete("/jobs/999999")
     assert response.status_code == 404
     assert response.json() == {"detail": "job not found"}
+
+
+def test_http_job_warns_when_nothing_has_resolved(admin, db) -> None:
+    program_id = make_program(admin)
+
+    response = admin.post(
+        "/jobs", json={"program_id": program_id, "stage": "http"}
+    )
+
+    assert response.status_code == 201
+    assert "run DNS first" in response.json()["warning"]
+
+
+def test_http_job_has_no_warning_when_a_host_is_resolved(admin, db) -> None:
+    program_id = make_program(admin)
+    db.execute(
+        "INSERT INTO subdomains "
+        "(program_id, hostname, sources, resolved, last_resolved_at) "
+        "VALUES (%s, %s, %s, true, now())",
+        (program_id, "www.example.com", ["crtsh"]),
+    )
+
+    response = admin.post(
+        "/jobs", json={"program_id": program_id, "stage": "http"}
+    )
+
+    assert response.status_code == 201
+    assert response.json()["warning"] is None

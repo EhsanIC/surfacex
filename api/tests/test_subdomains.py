@@ -137,3 +137,15 @@ def test_subdomains_are_paginated(admin, db) -> None:
     assert admin.get(
         f"/programs/{program_id}/subdomains?limit=0"
     ).status_code == 422
+
+
+def test_subdomains_can_be_searched_by_hostname(admin, db) -> None:
+    program_id = make_program(admin)
+    job_id = make_done_job(db, program_id, "example.com", "0 seconds")
+    for host in ("api.example.com", "www.example.com", "mail.other.test"):
+        make_subdomain(db, program_id, host, job_id)
+
+    rows = admin.get(
+        f"/programs/{program_id}/subdomains?search=API."
+    ).json()
+    assert [row["hostname"] for row in rows] == ["api.example.com"]

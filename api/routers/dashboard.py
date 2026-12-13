@@ -9,9 +9,11 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from db import connection
+from db.settings import HTTP_DNS_RECENCY_DAYS
 from schemas import (
     DnsSummaryOut,
     HttpServiceOut,
+    HttpSummaryOut,
     JobIn,
     JobOut,
     ProgramIn,
@@ -32,7 +34,7 @@ PROGRAM_KEYS = ["id", "name", "scope", "enabled_stages", "created_at"]
 JOB_COLUMNS = """
     j.id, j.program_id, p.name AS program_name, j.domain, j.stages, j.status,
     j.found, j.new, j.updated, j.dropped,
-    j.newly_resolved, j.no_longer_resolving, j.error,
+    j.newly_resolved, j.no_longer_resolving, j.checked, j.responded, j.error,
     j.started_at, j.finished_at, j.created_at
 """
 JOB_KEYS = [
@@ -48,6 +50,8 @@ JOB_KEYS = [
     "dropped",
     "newly_resolved",
     "no_longer_resolving",
+    "checked",
+    "responded",
     "error",
     "started_at",
     "finished_at",
@@ -58,7 +62,7 @@ JOB_KEYS = [
 JOB_RETURNING = """
     id, program_id, domain, stages, status,
     found, new, updated, dropped,
-    newly_resolved, no_longer_resolving, error,
+    newly_resolved, no_longer_resolving, checked, responded, error,
     started_at, finished_at, created_at
 """
 JOB_RETURNING_KEYS = [key for key in JOB_KEYS if key != "program_name"]
@@ -87,6 +91,7 @@ SUBDOMAIN_SQL = """
     FROM subdomains s
     WHERE s.program_id = %s
       AND (NOT %s OR s.first_seen_job_id IN (SELECT id FROM latest))
+      AND (%s = '' OR s.hostname ILIKE '%%' || %s || '%%')
     ORDER BY s.first_seen DESC, s.id DESC
     LIMIT %s OFFSET %s
 """
@@ -254,6 +259,33 @@ def create_job(payload: JobIn) -> dict:
                     (payload.program_id, domain, stages),
                 )
                 row = cur.fetchone()
+
+                warning = None
+                if stages == ["http"]:
+                    cur.execute(
+                        """
+                        SELECT count(*) FROM subdomains
+                        WHERE program_id = %s AND resolved
+                          AND last_resolved_at IS NOT NULL
+                          AND last_resolved_at >= now() - (%s * interval '1 day')
+                          AND (
+                              hostname = %s
+                              OR right(hostname, length(%s) + 1) = '.' || %s
+                          )
+                        """,
+                        (
+                            payload.program_id,
+                            HTTP_DNS_RECENCY_DAYS,
+                            domain,
+                            domain,
+                            domain,
+                        ),
+                    )
+                    if cur.fetchone()[0] == 0:
+                        warning = (
+                            "No recently DNS-resolved hosts in scope; run DNS "
+                            "first. This HTTP job will complete with zero results."
+                        )
     except psycopg.errors.UniqueViolation:
         # Partial unique index on (program_id, domain, stages) for active jobs.
         raise HTTPException(
@@ -266,6 +298,7 @@ def create_job(payload: JobIn) -> dict:
 
     job = dict(zip(JOB_RETURNING_KEYS, row))
     job["program_name"] = program_name
+    job["warning"] = warning
     return job
 
 
@@ -365,15 +398,24 @@ def list_subdomains(
             "Only hostnames first seen by the latest completed scan of their domain"
         ),
     ),
+    search: str = Query(
+        default="",
+        max_length=253,
+        description="Only hostnames containing this text (case-insensitive)",
+    ),
     limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     offset: int = Query(default=0, ge=0),
 ) -> list[dict]:
+    search = search.strip()
     with connection() as conn, conn.cursor() as cur:
         cur.execute("SELECT 1 FROM programs WHERE id = %s", (program_id,))
         if cur.fetchone() is None:
             raise HTTPException(status_code=404, detail="program not found")
 
-        cur.execute(SUBDOMAIN_SQL, (program_id, program_id, new, limit, offset))
+        cur.execute(
+            SUBDOMAIN_SQL,
+            (program_id, program_id, new, search, search, limit, offset),
+        )
         rows = cur.fetchall()
     return [dict(zip(SUBDOMAIN_KEYS, row)) for row in rows]
 
@@ -381,9 +423,13 @@ def list_subdomains(
 # --- HTTP services --------------------------------------------------------
 
 HTTP_SERVICE_COLUMNS = """
-    id, hostname, port, scheme, url, final_url, status_code, title, tech,
-    headers, favicon, body_hash, wildcard, stale, first_seen, last_seen,
-    last_checked_at
+    h.id, h.hostname, h.port, h.scheme, h.url, h.final_url, h.status_code,
+    h.title, h.tech, h.headers, h.favicon, h.body_hash, h.content_length,
+    h.signature, h.wildcard, h.stale, h.redirects_to_sibling,
+    h.last_failure_reason,
+    (h.first_seen_job_id = latest.id) AS is_new,
+    (h.changed AND h.last_job_id = latest.id) AS changed,
+    h.first_seen, h.last_seen, h.last_checked_at
 """
 HTTP_SERVICE_KEYS = [
     "id",
@@ -398,12 +444,28 @@ HTTP_SERVICE_KEYS = [
     "headers",
     "favicon",
     "body_hash",
+    "content_length",
+    "signature",
     "wildcard",
     "stale",
+    "redirects_to_sibling",
+    "last_failure_reason",
+    "is_new",
+    "changed",
     "first_seen",
     "last_seen",
     "last_checked_at",
 ]
+
+# Sortable columns are a whitelist; the value never reaches SQL directly.
+HTTP_SORT_COLUMNS = {
+    "hostname": "h.hostname",
+    "port": "h.port",
+    "status": "h.status_code",
+    "title": "h.title",
+    "tech": "array_to_string(h.tech, ', ')",
+    "final_url": "h.final_url",
+}
 
 
 @router.get(
@@ -412,19 +474,49 @@ HTTP_SERVICE_KEYS = [
 )
 def list_http_services(
     program_id: int,
+    port: int | None = Query(default=None, ge=1, le=65535),
+    status_code: int | None = Query(default=None, ge=100, le=599),
+    tech: str = Query(default="", max_length=64),
     stale: bool | None = Query(
         default=None,
         description="Filter to live (false) or stale (true) services",
     ),
+    wildcard: bool | None = Query(
+        default=None,
+        description="Filter to services flagged as wildcard/parked",
+    ),
+    search: str = Query(default="", max_length=253),
+    sort: str = Query(default="hostname"),
+    order: str = Query(default="asc", pattern="^(asc|desc)$"),
     limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     offset: int = Query(default=0, ge=0),
 ) -> list[dict]:
-    """Stored web services for a program, newest check first."""
-    where = ""
+    """Stored web services for a program, with filters and safe sorting."""
+    clauses: list[str] = ["h.program_id = %s"]
     params: list = [program_id]
+    if port is not None:
+        clauses.append("h.port = %s")
+        params.append(port)
+    if status_code is not None:
+        clauses.append("h.status_code = %s")
+        params.append(status_code)
+    tech = tech.strip()
+    if tech:
+        clauses.append("EXISTS (SELECT 1 FROM unnest(h.tech) t WHERE t ILIKE %s)")
+        params.append(f"%{tech}%")
     if stale is not None:
-        where = "AND stale = %s"
+        clauses.append("h.stale = %s")
         params.append(stale)
+    if wildcard is not None:
+        clauses.append("h.wildcard = %s")
+        params.append(wildcard)
+    search = search.strip()
+    if search:
+        clauses.append("h.hostname ILIKE %s")
+        params.append(f"%{search}%")
+
+    sort_column = HTTP_SORT_COLUMNS.get(sort, HTTP_SORT_COLUMNS["hostname"])
+    direction = "DESC" if order == "desc" else "ASC"
     params.extend([limit, offset])
 
     with connection() as conn, conn.cursor() as cur:
@@ -435,15 +527,88 @@ def list_http_services(
         cur.execute(
             f"""
             SELECT {HTTP_SERVICE_COLUMNS}
-            FROM http_services
-            WHERE program_id = %s {where}
-            ORDER BY hostname, port
+            FROM http_services h
+            LEFT JOIN LATERAL (
+                SELECT j.id FROM jobs j
+                WHERE j.program_id = h.program_id
+                  AND 'http' = ANY(j.stages)
+                  AND j.status = 'done'
+                ORDER BY j.id DESC
+                LIMIT 1
+            ) latest ON true
+            WHERE {' AND '.join(clauses)}
+            ORDER BY {sort_column} {direction} NULLS LAST, h.hostname, h.port
             LIMIT %s OFFSET %s
             """,
             params,
         )
         rows = cur.fetchall()
     return [dict(zip(HTTP_SERVICE_KEYS, row)) for row in rows]
+
+
+@router.get(
+    "/programs/{program_id}/http-summary",
+    response_model=HttpSummaryOut,
+)
+def get_http_summary(program_id: int) -> dict:
+    """Service totals plus the latest completed HTTP job's counters."""
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM programs WHERE id = %s", (program_id,))
+        if cur.fetchone() is None:
+            raise HTTPException(status_code=404, detail="program not found")
+
+        cur.execute(
+            """
+            SELECT count(*),
+                   count(*) FILTER (WHERE NOT h.stale),
+                   count(*) FILTER (WHERE h.stale),
+                   count(*) FILTER (WHERE h.wildcard),
+                   count(*) FILTER (
+                       WHERE h.first_seen_job_id = latest.id
+                   ),
+                   count(*) FILTER (
+                       WHERE h.changed AND h.last_job_id = latest.id
+                   )
+            FROM http_services h
+            LEFT JOIN LATERAL (
+                SELECT j.id FROM jobs j
+                WHERE j.program_id = h.program_id
+                  AND 'http' = ANY(j.stages)
+                  AND j.status = 'done'
+                ORDER BY j.id DESC
+                LIMIT 1
+            ) latest ON true
+            WHERE h.program_id = %s
+            """,
+            (program_id,),
+        )
+        total, live, stale, wildcard, new, changed = cur.fetchone()
+
+        cur.execute(
+            """
+            SELECT id, checked, responded, error, finished_at
+            FROM jobs
+            WHERE program_id = %s AND 'http' = ANY(stages) AND status = 'done'
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (program_id,),
+        )
+        last = cur.fetchone()
+
+    return {
+        "total": total,
+        "live": live,
+        "stale": stale,
+        "wildcard": wildcard,
+        "new": new,
+        "changed": changed,
+        "last_job_id": last[0] if last else None,
+        "last_checked": last[1] if last else None,
+        "last_responded": last[2] if last else None,
+        "last_error": last[3] if last else None,
+        "last_scan_at": last[4] if last else None,
+    }
 
 
 # --- DNS summary ----------------------------------------------------------

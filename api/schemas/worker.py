@@ -33,6 +33,7 @@ class HttpResultIn(BaseModel):
     headers: dict[str, str] = Field(default_factory=dict)
     favicon: str | None = None
     body_hash: str | None = None
+    content_length: int | None = Field(default=None, ge=0)
 
 
 class ResultsIn(BaseModel):

@@ -25,6 +25,22 @@ def setting(name: str, required: bool = False) -> str:
     return ""
 
 
+def int_setting(name: str, default: int) -> int:
+    """An integer setting with a default; exits on a non-numeric value."""
+    raw = setting(name)
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        sys.exit(f"{name} must be an integer, got {raw!r}")
+
+
 def database_url() -> str:
     """DATABASE_URL setting."""
     return setting("DATABASE_URL", required=True)
+
+
+# A host that resolved months ago should not be probed forever. The worker
+# builds its target list from API data, so this window lives here.
+HTTP_DNS_RECENCY_DAYS = int_setting("HTTP_DNS_RECENCY_DAYS", 30)

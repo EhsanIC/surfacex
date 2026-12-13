@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from psycopg.types.json import Json
 
 from db import connection
+from db.settings import HTTP_DNS_RECENCY_DAYS
 from schemas import FailIn, ResultsIn
 from services import stuck_jobs
 from services.auth import require_worker
@@ -31,10 +32,13 @@ logger = logging.getLogger(__name__)
 
 SUPPORTED_STAGES = {"subdomains", "dns", "http"}
 
-# A service missed by this many HTTP runs is flagged stale, never deleted.
+# A service missed by this many completed HTTP runs is flagged stale, never
+# deleted. Only hosts actually checked by a completed run count as a miss.
 STALE_AFTER_FAILED_CHECKS = 3
-# Services sharing one body hash are likely wildcard/parking pages.
+# Wildcard/parked pages: a meaningful share of one domain's services sharing
+# one composite signature. The fixed count stops tiny domains from flagging.
 WILDCARD_MIN_HOSTS = 10
+WILDCARD_MIN_SHARE = 0.25
 
 
 @router.get("/next")
@@ -103,12 +107,15 @@ def job_hostnames(job_id: int) -> dict:
             )
         elif requested == {"http"}:
             # Only DNS-resolved names are worth probing: unresolved ones just
-            # time out and slow the stage down.
+            # time out and slow the stage down. A recency window keeps a host
+            # that last resolved months ago out of the run.
             cur.execute(
                 "SELECT hostname FROM subdomains "
                 "WHERE program_id = %s AND resolved "
+                "AND last_resolved_at IS NOT NULL "
+                "AND last_resolved_at >= now() - (%s * interval '1 day') "
                 "ORDER BY hostname",
-                (program_id,),
+                (program_id, HTTP_DNS_RECENCY_DAYS),
             )
         else:
             raise HTTPException(
@@ -344,6 +351,103 @@ def _http_raw(payload: ResultsIn) -> dict:
     return http_raw if isinstance(http_raw, dict) else {}
 
 
+def _checked_hostnames(raw_http: dict, domain: str, scope: list[str]) -> list[str]:
+    """The hosts a completed run actually probed, cleaned like the results."""
+    values = raw_http.get("checked_hostnames")
+    if not isinstance(values, list):
+        return []
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        hostname = normalize_hostname(value)
+        if hostname is None or hostname in seen:
+            continue
+        if not in_scope(hostname, scope) or not in_scope(hostname, [domain]):
+            continue
+        seen.add(hostname)
+        cleaned.append(hostname)
+    return cleaned
+
+
+def _probed_ports(raw_http: dict) -> list[int]:
+    """Ports the run actually probed; unset means failures cannot be counted."""
+    values = raw_http.get("ports")
+    if not isinstance(values, list):
+        return []
+    ports = sorted(
+        {
+            value
+            for value in values
+            if isinstance(value, int) and not isinstance(value, bool)
+            and 1 <= value <= 65535
+        }
+    )
+    return ports
+
+
+def _recompute_wildcards(cur, *, program_id: int, domain: str) -> None:
+    """Flag services whose composite signature covers a share of the domain."""
+    domain_filter = "hostname = %s OR right(hostname, length(%s) + 1) = '.' || %s"
+    filter_params = (domain, domain, domain)
+    cur.execute(
+        f"""
+        SELECT signature, count(*) AS matched,
+               (
+                   SELECT count(*) FROM http_services
+                   WHERE program_id = %s AND signature IS NOT NULL
+                     AND ({domain_filter})
+               ) AS total
+        FROM http_services
+        WHERE program_id = %s AND signature IS NOT NULL
+          AND ({domain_filter})
+        GROUP BY signature
+        """,
+        (program_id, *filter_params, program_id, *filter_params),
+    )
+    qualifying = [
+        signature
+        for signature, matched, total in cur.fetchall()
+        if total > 0
+        and matched >= WILDCARD_MIN_HOSTS
+        and matched / total >= WILDCARD_MIN_SHARE
+    ]
+
+    cur.execute(
+        f"""
+        UPDATE http_services
+        SET wildcard = COALESCE(signature = ANY(%s::text[]), false)
+        WHERE program_id = %s AND ({domain_filter})
+        """,
+        (qualifying, program_id, *filter_params),
+    )
+
+
+def _recompute_siblings(cur, *, program_id: int, domain: str) -> None:
+    """Flag a port-80 row that redirects to the same host's other port."""
+    cur.execute(
+        """
+        UPDATE http_services s
+        SET redirects_to_sibling = (
+            s.port = 80
+            AND s.final_url IS NOT NULL
+            AND EXISTS (
+                SELECT 1 FROM http_services t
+                WHERE t.program_id = s.program_id
+                  AND t.hostname = s.hostname
+                  AND t.port <> s.port
+                  AND t.url = s.final_url
+            )
+        )
+        WHERE s.program_id = %s
+          AND (
+              s.hostname = %s
+              OR right(s.hostname, length(%s) + 1) = '.' || %s
+          )
+        """,
+        (program_id, domain, domain, domain),
+    )
+
+
 def _store_http_results(
     cur,
     *,
@@ -376,9 +480,19 @@ def _store_http_results(
 
     raw_http = _http_raw(payload)
     tool_failed = raw_http.get("status") == "error"
-    checked = raw_http.get("checked")
-    if not isinstance(checked, int) or checked < 0:
+    completed = raw_http.get("completed")
+    if not isinstance(completed, bool):
+        # Older workers never send the flag; a clean status still counts.
+        completed = not tool_failed
+
+    checked_value = raw_http.get("checked")
+    if isinstance(checked_value, int) and not isinstance(checked_value, bool) and checked_value >= 0:
+        checked = checked_value
+    else:
         checked = len(scoped)
+
+    checked_hosts = _checked_hostnames(raw_http, domain, scope)
+    probed_ports = _probed_ports(raw_http)
 
     rows = [
         {
@@ -393,6 +507,8 @@ def _store_http_results(
             "headers": entry.headers,
             "favicon": entry.favicon,
             "body_hash": entry.body_hash,
+            "content_length": entry.content_length,
+            "signature": entry.signature,
         }
         for entry in scoped.values()
     ]
@@ -404,14 +520,16 @@ def _store_http_results(
             INSERT INTO http_services
                 (program_id, hostname, port, scheme, url, final_url,
                  status_code, title, tech, headers, favicon, body_hash,
-                 last_job_id)
+                 content_length, signature, first_seen_job_id, last_job_id)
             SELECT %s, r.hostname, r.port, r.scheme, r.url, r.final_url,
                    r.status_code, r.title, r.tech, r.headers::jsonb,
-                   r.favicon, r.body_hash, %s
+                   r.favicon, r.body_hash, r.content_length, r.signature,
+                   %s, %s
             FROM jsonb_to_recordset(%s::jsonb) AS r(
                 hostname text, port integer, scheme text, url text,
                 final_url text, status_code integer, title text,
-                tech text[], headers jsonb, favicon text, body_hash text)
+                tech text[], headers jsonb, favicon text, body_hash text,
+                content_length integer, signature text)
             ON CONFLICT (program_id, hostname, port) DO UPDATE SET
                 scheme = EXCLUDED.scheme,
                 url = EXCLUDED.url,
@@ -440,23 +558,32 @@ def _store_http_results(
                 headers = EXCLUDED.headers,
                 favicon = EXCLUDED.favicon,
                 body_hash = EXCLUDED.body_hash,
+                content_length = EXCLUDED.content_length,
+                signature = EXCLUDED.signature,
+                changed = (
+                    http_services.status_code IS DISTINCT FROM
+                        EXCLUDED.status_code
+                    OR http_services.title IS DISTINCT FROM EXCLUDED.title
+                    OR http_services.favicon IS DISTINCT FROM EXCLUDED.favicon
+                    OR http_services.body_hash IS DISTINCT FROM
+                        EXCLUDED.body_hash
+                ),
                 last_seen = now(),
                 last_checked_at = now(),
+                last_failure_reason = NULL,
                 last_job_id = EXCLUDED.last_job_id,
                 failed_checks = 0,
                 stale = false
             RETURNING (xmax = 0) AS inserted
             """,
-            (program_id, job_id, Json(rows)),
+            (program_id, job_id, job_id, Json(rows)),
         )
         inserted_new = sum(1 for (inserted,) in cur.fetchall() if inserted)
 
-    if not tool_failed and checked > 0:
-        # Any stored service for this domain that did not answer this run gets
-        # one step closer to stale. A checked host with no response counts:
-        # the service on that host+port really is unreachable this round.
-        # Zero targets (HTTP queued before DNS ran) proves nothing, so it
-        # leaves service state untouched.
+    if completed and checked_hosts and probed_ports:
+        # Only a host the run actually probed, on a port the run actually
+        # tried, can miss. A cancelled, timed-out or DNS-empty run sends no
+        # checked set and therefore ages nothing.
         pairs = [
             {"hostname": entry.hostname, "port": entry.port}
             for entry in scoped.values()
@@ -466,10 +593,11 @@ def _store_http_results(
             UPDATE http_services s
             SET failed_checks = s.failed_checks + 1,
                 stale = (s.failed_checks + 1) >= %s,
+                last_failure_reason = 'no_response',
                 last_checked_at = now()
             WHERE s.program_id = %s
-              AND (s.hostname = %s
-                   OR right(s.hostname, length(%s) + 1) = '.' || %s)
+              AND s.hostname = ANY(%s::text[])
+              AND s.port = ANY(%s::integer[])
               AND NOT EXISTS (
                   SELECT 1
                   FROM jsonb_to_recordset(%s::jsonb)
@@ -480,39 +608,32 @@ def _store_http_results(
             (
                 STALE_AFTER_FAILED_CHECKS,
                 program_id,
-                domain,
-                domain,
-                domain,
+                checked_hosts,
+                probed_ports,
                 Json(pairs),
             ),
         )
 
-        # Recompute wildcard/parking flags for the whole program from body
-        # hashes. This is cheap and self-healing when a page changes.
-        cur.execute(
-            """
-            UPDATE http_services s
-            SET wildcard = s.body_hash IS NOT NULL AND s.body_hash IN (
-                SELECT body_hash
-                FROM http_services
-                WHERE program_id = %s AND body_hash IS NOT NULL
-                GROUP BY body_hash
-                HAVING count(*) >= %s
-            )
-            WHERE s.program_id = %s
-            """,
-            (program_id, WILDCARD_MIN_HOSTS, program_id),
-        )
+    if completed:
+        # Self-healing on every completed run: a page that stops looking like
+        # the parked cluster becomes a normal service again.
+        _recompute_wildcards(cur, program_id=program_id, domain=domain)
+        _recompute_siblings(cur, program_id=program_id, domain=domain)
 
     error = None
     if tool_failed:
         error = str(raw_http.get("error") or "httpx failed")[:2000]
+    elif completed and checked == 0:
+        # A clear message beats a silent empty job: this is usually HTTP
+        # queued before DNS ever ran.
+        error = "no resolved hosts in scope; run DNS first"
 
     cur.execute(
         """
         UPDATE jobs
         SET status = 'done', finished_at = now(),
-            found = %s, new = %s, updated = %s, dropped = %s, error = %s
+            found = %s, new = %s, updated = %s, dropped = %s,
+            checked = %s, responded = %s, error = %s
         WHERE id = %s
         """,
         (
@@ -520,6 +641,8 @@ def _store_http_results(
             inserted_new,
             len(scoped) - inserted_new,
             ignored,
+            checked,
+            len(scoped),
             error,
             job_id,
         ),

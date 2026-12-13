@@ -4,6 +4,7 @@ from .auth import LoginIn
 from .dashboard import (
     DnsSummaryOut,
     HttpServiceOut,
+    HttpSummaryOut,
     JobIn,
     JobOut,
     ProgramIn,
@@ -25,6 +26,7 @@ __all__ = [
     "FailIn",
     "HttpResultIn",
     "HttpServiceOut",
+    "HttpSummaryOut",
     "JobIn",
     "JobOut",
     "LoginIn",

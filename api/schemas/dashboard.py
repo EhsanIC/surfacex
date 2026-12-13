@@ -44,7 +44,10 @@ class JobOut(BaseModel):
     dropped: int | None = None
     newly_resolved: int | None = None
     no_longer_resolving: int | None = None
+    checked: int | None = None
+    responded: int | None = None
     error: str | None = None
+    warning: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
     created_at: datetime
@@ -89,8 +92,28 @@ class HttpServiceOut(BaseModel):
     headers: dict[str, str]
     favicon: str | None
     body_hash: str | None
+    content_length: int | None
+    signature: str | None
     wildcard: bool
     stale: bool
+    redirects_to_sibling: bool
+    last_failure_reason: str | None
+    changed: bool
+    is_new: bool
     first_seen: datetime
     last_seen: datetime
     last_checked_at: datetime
+
+
+class HttpSummaryOut(BaseModel):
+    total: int
+    live: int
+    stale: int
+    wildcard: int
+    new: int
+    changed: int
+    last_job_id: int | None = None
+    last_checked: int | None = None
+    last_responded: int | None = None
+    last_error: str | None = None
+    last_scan_at: datetime | None = None

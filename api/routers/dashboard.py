@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from db import connection
 from db.settings import HTTP_DNS_RECENCY_DAYS
 from schemas import (
+    DataRowOut,
     DnsSummaryOut,
     HttpServiceOut,
     HttpSummaryOut,
@@ -107,6 +108,56 @@ SUBDOMAIN_KEYS = [
     "first_seen",
     "last_seen",
     "is_new",
+]
+
+# Inventory across every program: one row per hostname, with its DNS state and
+# all stored web services folded into a JSON array. Later stages (ports, ...)
+# can add fields to the row without turning a host into multiple inventory rows.
+DATA_SQL = """
+    SELECT s.id, s.program_id, p.name AS program_name, s.hostname,
+           s.sources, s.ips, s.cname, s.resolved,
+           s.dns_checked_at, s.last_resolved_at, s.first_seen, s.last_seen,
+           COALESCE(
+               jsonb_agg(
+                   jsonb_build_object(
+                       'port', h.port,
+                       'scheme', h.scheme,
+                       'url', h.url,
+                       'final_url', h.final_url,
+                       'status_code', h.status_code,
+                       'title', h.title,
+                       'tech', h.tech,
+                       'wildcard', h.wildcard,
+                       'stale', h.stale
+                   )
+                   ORDER BY h.port
+               ) FILTER (WHERE h.id IS NOT NULL),
+               '[]'::jsonb
+           ) AS http
+    FROM subdomains s
+    JOIN programs p ON p.id = s.program_id
+    LEFT JOIN http_services h
+           ON h.program_id = s.program_id
+          AND h.hostname = s.hostname
+    {where}
+    GROUP BY s.id, p.name
+    ORDER BY s.hostname ASC, s.id ASC
+    LIMIT %s OFFSET %s
+"""
+DATA_KEYS = [
+    "id",
+    "program_id",
+    "program_name",
+    "hostname",
+    "sources",
+    "ips",
+    "cname",
+    "resolved",
+    "dns_checked_at",
+    "last_resolved_at",
+    "first_seen",
+    "last_seen",
+    "http",
 ]
 
 
@@ -418,6 +469,58 @@ def list_subdomains(
         )
         rows = cur.fetchall()
     return [dict(zip(SUBDOMAIN_KEYS, row)) for row in rows]
+
+
+@router.get("/data", response_model=list[DataRowOut])
+def list_data(
+    program_id: int | None = Query(
+        default=None, description="Only hostnames in this program"
+    ),
+    resolved: bool | None = Query(
+        default=None, description="Filter by the last DNS answer"
+    ),
+    has_http: bool | None = Query(
+        default=None,
+        description="Filter hostnames with or without a stored web service",
+    ),
+    search: str = Query(
+        default="",
+        max_length=253,
+        description="Hostname, CNAME or program name contains this text",
+    ),
+    limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    offset: int = Query(default=0, ge=0),
+) -> list[dict]:
+    """Flat inventory: one row per hostname across every program."""
+    clauses: list[str] = []
+    params: list = []
+    if program_id is not None:
+        clauses.append("s.program_id = %s")
+        params.append(program_id)
+    if resolved is not None:
+        clauses.append("s.resolved = %s")
+        params.append(resolved)
+    if has_http is not None:
+        exists = (
+            "EXISTS (SELECT 1 FROM http_services x "
+            "WHERE x.program_id = s.program_id AND x.hostname = s.hostname)"
+        )
+        clauses.append(exists if has_http else f"NOT {exists}")
+    search = search.strip()
+    if search:
+        like = f"%{search}%"
+        clauses.append(
+            "(s.hostname ILIKE %s OR s.cname ILIKE %s OR p.name ILIKE %s)"
+        )
+        params.extend([like, like, like])
+
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    params.extend([limit, offset])
+
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(DATA_SQL.format(where=where), params)
+        rows = cur.fetchall()
+    return [dict(zip(DATA_KEYS, row)) for row in rows]
 
 
 # --- HTTP services --------------------------------------------------------

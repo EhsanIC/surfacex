@@ -67,6 +67,43 @@ class SubdomainOut(BaseModel):
     is_new: bool
 
 
+class DataHttpOut(BaseModel):
+    """One stored web service attached to an inventory row."""
+
+    port: int
+    scheme: str
+    url: str
+    final_url: str | None = None
+    status_code: int | None = None
+    title: str | None = None
+    tech: list[str]
+    wildcard: bool
+    stale: bool
+
+
+class DataRowOut(BaseModel):
+    """One subdomain with its DNS state and every web service on it.
+
+    The inventory keeps one row per hostname across all programs, so two HTTP
+    services on the same host (80 and 443) arrive as a list instead of two
+    rows.
+    """
+
+    id: int
+    program_id: int
+    program_name: str
+    hostname: str
+    sources: list[str]
+    ips: list[str]
+    cname: str | None = None
+    resolved: bool
+    dns_checked_at: datetime | None = None
+    last_resolved_at: datetime | None = None
+    first_seen: datetime
+    last_seen: datetime
+    http: list[DataHttpOut]
+
+
 class DnsSummaryOut(BaseModel):
     total: int
     resolved: int

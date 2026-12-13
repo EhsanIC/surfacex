@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { SearchIcon } from "lucide-react"
+import { SearchIcon, XIcon } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "cn"
 
@@ -26,6 +26,13 @@ const STAGE_ORDER: JobStage[] = ["subdomains", "dns", "http"]
 
 const STAGE_LABELS: Record<JobStage, string> = {
   subdomains: "Discovery",
+  dns: "DNS",
+  http: "HTTP",
+}
+
+// Short labels keep the per-row action strip on one line as stages are added.
+const STAGE_SHORT_LABELS: Record<JobStage, string> = {
+  subdomains: "Disc",
   dns: "DNS",
   http: "HTTP",
 }
@@ -354,17 +361,18 @@ export function QueueBoard({
     0
   )
 
-  const readyDiscovery = selectedRows.filter((row) =>
-    readyStagesFor(row.program, jobs, row.domain).includes("subdomains")
-  ).length
+  // Stages that at least one program enables, so the per-stage buttons grow
+  // with new stages instead of being hardcoded to discovery/DNS/HTTP.
+  const knownStages = STAGE_ORDER.filter((stage) =>
+    programs.some((program) => program.enabled_stages.includes(stage))
+  )
 
-  const readyDns = selectedRows.filter((row) =>
-    readyStagesFor(row.program, jobs, row.domain).includes("dns")
-  ).length
-
-  const readyHttp = selectedRows.filter((row) =>
-    readyStagesFor(row.program, jobs, row.domain).includes("http")
-  ).length
+  const readyByStage = new Map<JobStage, number>()
+  for (const row of selectedRows) {
+    for (const stage of readyStagesFor(row.program, jobs, row.domain)) {
+      readyByStage.set(stage, (readyByStage.get(stage) ?? 0) + 1)
+    }
+  }
 
   const pendingSelected = selectedRows.reduce(
     (count, row) =>
@@ -774,7 +782,7 @@ export function QueueBoard({
                           toggleRow(key, !isSelected)
                         }}
                         className={cn(
-                          "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 border-t px-4 py-2.5 transition-colors hover:bg-muted/20 md:min-h-[56px] md:grid-cols-[auto_minmax(0,1fr)_minmax(0,1.4fr)_auto] md:items-center md:gap-4 md:py-2",
+                          "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 border-t px-4 py-2.5 transition-colors hover:bg-muted/20 md:min-h-[56px] md:grid-cols-[auto_minmax(0,1fr)_minmax(0,1.4fr)_7rem] md:items-center md:gap-4 md:py-2",
                           canSelect && !busy ? "cursor-pointer" : "cursor-default",
                           isSelected &&
                             "bg-primary/5 hover:bg-primary/10"
@@ -813,24 +821,28 @@ export function QueueBoard({
                           )}
                         </div>
 
-                        <div className="col-start-3 row-start-1 flex flex-wrap items-center justify-end gap-1 md:col-auto md:row-auto md:justify-start">
+                        <div className="col-start-3 row-start-1 flex items-center justify-end md:col-auto md:row-auto md:justify-start">
                           {running.length > 0 ? (
-                            <Badge variant="warning">
-                              {running.length === 1
-                                ? `Running ${STAGE_LABELS[running[0].stage]}`
-                                : `Running ${running.length}`}
+                            <Badge
+                              variant="warning"
+                              title={`Running: ${running
+                                .map((item) => STAGE_LABELS[item.stage])
+                                .join(", ")}`}
+                            >
+                              Running
+                              {running.length > 1 ? ` ${running.length}` : ""}
                             </Badge>
-                          ) : null}
-                          {queued.length > 0 ? (
-                            <Badge variant="muted">
-                              {queued.length === 1
-                                ? `Queued ${STAGE_LABELS[queued[0].stage]}`
-                                : `Queued ${queued.length}`}
+                          ) : queued.length > 0 ? (
+                            <Badge
+                              variant="muted"
+                              title={`Queued: ${queued
+                                .map((item) => STAGE_LABELS[item.stage])
+                                .join(", ")}`}
+                            >
+                              Queued
+                              {queued.length > 1 ? ` ${queued.length}` : ""}
                             </Badge>
-                          ) : null}
-                          {summary.length > 0 &&
-                          running.length === 0 &&
-                          queued.length === 0 ? (
+                          ) : summary.length > 0 ? (
                             <Badge variant="outline">Idle</Badge>
                           ) : null}
                         </div>
@@ -854,9 +866,9 @@ export function QueueBoard({
             {readyJobs === 1 ? "" : "s"} ready
           </h2>
           <p className="text-xs text-muted-foreground">
-            Discovery, DNS and HTTP run as separate jobs per domain. Discovery
-            is queued first so the others see the new hosts. Domains with an
-            active job are skipped.
+            Each stage runs as its own job per domain. Discovery is queued
+            first so later stages see the new hosts. Domains with an active job
+            are skipped.
           </p>
         </div>
 
@@ -867,32 +879,10 @@ export function QueueBoard({
             </p>
           ) : (
             selectedRows.map((row) => {
-              const ready = readyStagesFor(
-                row.program,
-                jobs,
-                row.domain
-              )
-              const pending = enabledStagesFor(row.program)
-                .map((stage) => ({
-                  stage,
-                  job: activeJobFor(
-                    jobs,
-                    row.program.id,
-                    row.domain,
-                    stage
-                  ),
-                }))
-                .filter(
-                  (
-                    item
-                  ): item is { stage: JobStage; job: Job } =>
-                    Boolean(item.job) && item.job?.status === "pending"
-                )
-
               return (
                 <div
                   key={row.key}
-                  className="flex items-start justify-between gap-3 border-t py-2 first:border-t-0 first:pt-0"
+                  className="flex items-center justify-between gap-3 border-t py-2 first:border-t-0 first:pt-0"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-xs font-medium">
@@ -902,51 +892,92 @@ export function QueueBoard({
                       {row.program.name}
                     </div>
                   </div>
-                  <div className="flex max-w-[60%] shrink-0 flex-wrap items-center justify-end gap-1">
-                    {ready.map((stage) => {
-                      const stageKey = `${row.key}:${stage}`
-                      return (
-                        <Button
-                          key={stage}
-                          size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            void queueRows(
-                              [row],
-                              () => [stage],
-                              stageKey
-                            )
-                          }
-                          disabled={busy || cancelling}
-                        >
-                          {busyKey === stageKey ? (
-                            <Spinner className="size-3" />
-                          ) : null}
-                          {STAGE_LABELS[stage]}
-                        </Button>
-                      )
-                    })}
-                    {pending.map(({ stage, job }) => (
-                      <Button
-                        key={`cancel-${stage}`}
-                        size="sm"
-                        variant="destructive"
-                        onClick={() => void removeJob(job, stage)}
-                        disabled={removingJobId !== null || busy || cancelling}
-                        title={`Cancel pending ${STAGE_LABELS[stage]} job`}
-                        aria-label={`Cancel pending ${STAGE_LABELS[stage]} job for ${row.domain}`}
-                      >
-                        {removingJobId === job.id ? (
-                          <Spinner className="size-3" />
-                        ) : null}
-                        Cancel
-                      </Button>
-                    ))}
-                    {ready.length === 0 && pending.length === 0 ? (
+                  {/* One chip per enabled stage: click an idle stage to queue
+                      it, or click a queued stage to cancel it. New stages add
+                      a chip instead of another row of buttons. */}
+                  <div
+                    className="flex max-w-full shrink-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    role="group"
+                    aria-label={`Stages for ${row.domain}`}
+                  >
+                    {enabledStagesFor(row.program).length === 0 ? (
                       <span className="text-[0.625rem] text-muted-foreground">
-                        Already queued
+                        No stage
                       </span>
-                    ) : null}
+                    ) : (
+                      enabledStagesFor(row.program).map((stage) => {
+                        const stageKey = `${row.key}:${stage}`
+                        const job = activeJobFor(
+                          jobs,
+                          row.program.id,
+                          row.domain,
+                          stage
+                        )
+
+                        if (job?.status === "running") {
+                          return (
+                            <Badge
+                              key={stage}
+                              variant="warning"
+                              title={`${STAGE_LABELS[stage]} is running`}
+                            >
+                              <span
+                                aria-hidden
+                                className="size-1.5 animate-pulse rounded-full bg-amber-500"
+                              />
+                              {STAGE_SHORT_LABELS[stage]}
+                            </Badge>
+                          )
+                        }
+
+                        if (job?.status === "pending") {
+                          return (
+                            <Button
+                              key={stage}
+                              size="xs"
+                              variant="outline"
+                              className="border-dashed text-muted-foreground hover:border-destructive hover:text-destructive"
+                              onClick={() => void removeJob(job, stage)}
+                              disabled={
+                                removingJobId !== null || busy || cancelling
+                              }
+                              title={`Cancel queued ${STAGE_LABELS[stage]} job`}
+                              aria-label={`Cancel queued ${STAGE_LABELS[stage]} job for ${row.domain}`}
+                            >
+                              {removingJobId === job.id ? (
+                                <Spinner className="size-3" />
+                              ) : (
+                                <XIcon className="size-3" />
+                              )}
+                              {STAGE_SHORT_LABELS[stage]}
+                            </Button>
+                          )
+                        }
+
+                        return (
+                          <Button
+                            key={stage}
+                            size="xs"
+                            variant="outline"
+                            onClick={() =>
+                              void queueRows(
+                                [row],
+                                () => [stage],
+                                stageKey
+                              )
+                            }
+                            disabled={busy || cancelling}
+                            title={`Queue ${STAGE_LABELS[stage]} job`}
+                            aria-label={`Queue ${STAGE_LABELS[stage]} job for ${row.domain}`}
+                          >
+                            {busyKey === stageKey ? (
+                              <Spinner className="size-3" />
+                            ) : null}
+                            {STAGE_SHORT_LABELS[stage]}
+                          </Button>
+                        )
+                      })
+                    )}
                   </div>
                 </div>
               )
@@ -973,60 +1004,31 @@ export function QueueBoard({
               : `Queue ${readyJobs} job${readyJobs === 1 ? "" : "s"}`}
           </Button>
           <div className="grid grid-cols-3 gap-2">
-            <Button
-              variant="outline"
-              size="lg"
-              className="px-2 text-xs"
-              onClick={() =>
-                void queueRows(
-                  selectedRows,
-                  (row) =>
-                    readyStagesFor(row.program, jobs, row.domain).filter(
-                      (stage) => stage === "subdomains"
-                    ),
-                  null
-                )
-              }
-              disabled={busy || cancelling || readyDiscovery === 0}
-            >
-              Discovery only
-            </Button>
-            <Button
-              variant="outline"
-              size="lg"
-              className="px-2 text-xs"
-              onClick={() =>
-                void queueRows(
-                  selectedRows,
-                  (row) =>
-                    readyStagesFor(row.program, jobs, row.domain).filter(
-                      (stage) => stage === "dns"
-                    ),
-                  null
-                )
-              }
-              disabled={busy || cancelling || readyDns === 0}
-            >
-              DNS only
-            </Button>
-            <Button
-              variant="outline"
-              size="lg"
-              className="px-2 text-xs"
-              onClick={() =>
-                void queueRows(
-                  selectedRows,
-                  (row) =>
-                    readyStagesFor(row.program, jobs, row.domain).filter(
-                      (stage) => stage === "http"
-                    ),
-                  null
-                )
-              }
-              disabled={busy || cancelling || readyHttp === 0}
-            >
-              HTTP only
-            </Button>
+            {knownStages.map((stage) => {
+              const count = readyByStage.get(stage) ?? 0
+              return (
+                <Button
+                  key={stage}
+                  variant="outline"
+                  size="lg"
+                  className="px-2 text-xs"
+                  onClick={() =>
+                    void queueRows(
+                      selectedRows,
+                      (row) =>
+                        readyStagesFor(row.program, jobs, row.domain).filter(
+                          (candidate) => candidate === stage
+                        ),
+                      null
+                    )
+                  }
+                  disabled={busy || cancelling || count === 0}
+                  title={`Queue only ${STAGE_LABELS[stage]} for the selected domains`}
+                >
+                  {STAGE_LABELS[stage]} ({count})
+                </Button>
+              )
+            })}
           </div>
           <Button
             className="w-full"

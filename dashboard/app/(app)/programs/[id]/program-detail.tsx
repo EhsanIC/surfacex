@@ -22,7 +22,6 @@ import { DnsSummaryCard } from "@/components/organisms/dns-summary-card"
 import { HttpServicesSection } from "@/components/organisms/http-services-section"
 import { HttpSummaryCard } from "@/components/organisms/http-summary-card"
 import { ProgramScopeForm } from "@/components/organisms/program-scope-form"
-import { StartScanForm } from "@/components/organisms/start-scan-form"
 import { SubdomainsTable } from "@/components/organisms/subdomains-table"
 import { useDnsSummary } from "@/hooks/use-dns-summary"
 import { useHttpSummary } from "@/hooks/use-http-summary"
@@ -181,7 +180,7 @@ export function ProgramDetail({ programId }: { programId: number }) {
                       }}
                       placeholder="Filter hostnames"
                       aria-label="Filter subdomains by hostname"
-                      className="pl-8"
+                      className="h-7 pl-8"
                     />
                   </div>
                   <Button
@@ -229,10 +228,11 @@ export function ProgramDetail({ programId }: { programId: number }) {
         </div>
 
         <div className="space-y-6">
-          <StartScanForm
+          <ProgramScopeForm
             programId={program.id}
             scope={program.scope}
-            onStarted={refreshAll}
+            enabledStages={program.enabled_stages}
+            onUpdated={reloadPrograms}
           />
 
           <DnsSummaryCard
@@ -245,13 +245,6 @@ export function ProgramDetail({ programId }: { programId: number }) {
             summary={httpSummary}
             loading={httpLoading}
             error={httpError}
-          />
-
-          <ProgramScopeForm
-            programId={program.id}
-            scope={program.scope}
-            enabledStages={program.enabled_stages}
-            onUpdated={reloadPrograms}
           />
         </div>
       </div>

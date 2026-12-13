@@ -243,6 +243,8 @@ Active scanning stages should always run from a machine you control, never from 
 - [x] DNS resolution as a separate queued stage (`dnsx`)
 - [x] HTTP probing on ports 80 and 443 (`httpx`)
 - [x] HTTP enrichment (title, technologies, favicon, headers, final URL)
+- [x] Cross-program data inventory (one row per hostname)
+- [ ] Port scanning stage (fills the inventory ports column)
 - [ ] Opt-in vulnerability checks
 - [ ] DNS brute force with wildcard filtering
 - [ ] c99 manual import

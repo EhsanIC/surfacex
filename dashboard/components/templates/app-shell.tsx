@@ -4,6 +4,7 @@ import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { useCallback, useEffect, useState } from "react"
 import {
+  DatabaseIcon,
   Globe2Icon,
   ListChecksIcon,
   ListPlusIcon,
@@ -44,6 +45,7 @@ import type { Me } from "@/lib/types"
 
 const navigation = [
   { href: "/programs", label: "Programs", icon: Globe2Icon },
+  { href: "/data", label: "Data", icon: DatabaseIcon },
   { href: "/queue", label: "Queue", icon: ListPlusIcon },
   { href: "/jobs", label: "Jobs", icon: ListChecksIcon },
 ]
@@ -60,6 +62,9 @@ function pageTitle(pathname: string): string {
   }
   if (pathname.startsWith("/programs")) {
     return "Programs"
+  }
+  if (pathname.startsWith("/data")) {
+    return "Data"
   }
   if (pathname.startsWith("/queue")) {
     return "Queue a scan"

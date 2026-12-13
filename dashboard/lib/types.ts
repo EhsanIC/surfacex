@@ -46,6 +46,34 @@ export type Subdomain = {
   is_new: boolean
 }
 
+export type DataHttpService = {
+  port: number
+  scheme: string
+  url: string
+  final_url: string | null
+  status_code: number | null
+  title: string | null
+  tech: string[]
+  wildcard: boolean
+  stale: boolean
+}
+
+export type DataRow = {
+  id: number
+  program_id: number
+  program_name: string
+  hostname: string
+  sources: string[]
+  ips: string[]
+  cname: string | null
+  resolved: boolean
+  dns_checked_at: string | null
+  last_resolved_at: string | null
+  first_seen: string
+  last_seen: string
+  http: DataHttpService[]
+}
+
 export type DnsSummary = {
   total: number
   resolved: number

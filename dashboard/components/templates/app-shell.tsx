@@ -43,11 +43,21 @@ import { ApiError, apiFetch, errorMessage } from "@/lib/api"
 import { clearQueryCache } from "@/lib/query-cache"
 import type { Me } from "@/lib/types"
 
-const navigation = [
-  { href: "/programs", label: "Programs", icon: Globe2Icon },
-  { href: "/data", label: "Data", icon: DatabaseIcon },
-  { href: "/queue", label: "Queue", icon: ListPlusIcon },
-  { href: "/jobs", label: "Jobs", icon: ListChecksIcon },
+const navigationGroups = [
+  {
+    label: "Programs",
+    items: [
+      { href: "/programs", label: "Programs", icon: Globe2Icon },
+      { href: "/data", label: "Data", icon: DatabaseIcon },
+    ],
+  },
+  {
+    label: "Workspace",
+    items: [
+      { href: "/queue", label: "Queue", icon: ListPlusIcon },
+      { href: "/jobs", label: "Jobs", icon: ListChecksIcon },
+    ],
+  },
 ]
 
 type SessionState =
@@ -165,31 +175,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </SidebarMenu>
         </SidebarHeader>
         <SidebarContent>
-          <SidebarGroup>
-            <SidebarGroupLabel>Workspace</SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {navigation.map((item) => {
-                  const Icon = item.icon
-                  const active =
-                    pathname === item.href ||
-                    pathname.startsWith(`${item.href}/`)
+          {navigationGroups.map((group) => (
+            <SidebarGroup key={group.label}>
+              <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+              <SidebarGroupContent>
+                <SidebarMenu>
+                  {group.items.map((item) => {
+                    const Icon = item.icon
+                    const active =
+                      pathname === item.href ||
+                      pathname.startsWith(`${item.href}/`)
 
-                  return (
-                    <SidebarMenuItem key={item.href}>
-                      <SidebarMenuButton
-                        isActive={active}
-                        render={<Link href={item.href} />}
-                      >
-                        <Icon />
-                        <span>{item.label}</span>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  )
-                })}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
+                    return (
+                      <SidebarMenuItem key={item.href}>
+                        <SidebarMenuButton
+                          isActive={active}
+                          render={<Link href={item.href} />}
+                        >
+                          <Icon />
+                          <span>{item.label}</span>
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    )
+                  })}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
+          ))}
         </SidebarContent>
         <SidebarFooter>
           <SidebarMenu>

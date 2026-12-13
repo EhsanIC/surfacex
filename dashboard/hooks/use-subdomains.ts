@@ -9,6 +9,7 @@ import type { Subdomain } from "@/lib/types"
 type UseSubdomainsOptions = {
   programId: number
   newOnly: boolean
+  search?: string
   limit?: number
   offset?: number
   refreshInterval?: number
@@ -17,6 +18,7 @@ type UseSubdomainsOptions = {
 export function useSubdomains({
   programId,
   newOnly,
+  search = "",
   limit = 50,
   offset = 0,
   refreshInterval,
@@ -39,6 +41,9 @@ export function useSubdomains({
       if (newOnly) {
         params.set("new", "true")
       }
+      if (search.trim()) {
+        params.set("search", search.trim())
+      }
 
       try {
         const data = await cachedApiFetch<Subdomain[]>(
@@ -54,7 +59,7 @@ export function useSubdomains({
         }
       }
     },
-    [limit, newOnly, offset, programId]
+    [limit, newOnly, offset, programId, search]
   )
 
   useEffect(() => {

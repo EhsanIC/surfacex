@@ -1,10 +1,16 @@
 "use client"
 
 import Link from "next/link"
-import { useState } from "react"
-import { ArrowLeftIcon, RefreshCwIcon, SparklesIcon } from "lucide-react"
+import { useRef, useState } from "react"
+import {
+  ArrowLeftIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  SparklesIcon,
+} from "lucide-react"
 
 import { Button, buttonVariants } from "@/components/atoms/button"
+import { Input } from "@/components/atoms/input"
 import { Skeleton } from "@/components/atoms/skeleton"
 import { EmptyState } from "@/components/molecules/empty-state"
 import { FormMessage } from "@/components/molecules/form-message"
@@ -13,10 +19,13 @@ import { Pagination } from "@/components/molecules/pagination"
 import { SectionHeader } from "@/components/molecules/section-header"
 import { JobsTable } from "@/components/organisms/jobs-table"
 import { DnsSummaryCard } from "@/components/organisms/dns-summary-card"
+import { HttpServicesSection } from "@/components/organisms/http-services-section"
+import { HttpSummaryCard } from "@/components/organisms/http-summary-card"
 import { ProgramScopeForm } from "@/components/organisms/program-scope-form"
 import { StartScanForm } from "@/components/organisms/start-scan-form"
 import { SubdomainsTable } from "@/components/organisms/subdomains-table"
 import { useDnsSummary } from "@/hooks/use-dns-summary"
+import { useHttpSummary } from "@/hooks/use-http-summary"
 import { useJobs } from "@/hooks/use-jobs"
 import { usePrograms } from "@/hooks/use-programs"
 import { useSubdomains } from "@/hooks/use-subdomains"
@@ -40,6 +49,8 @@ export function ProgramDetail({ programId }: { programId: number }) {
   } = useJobs({ programId, limit: 8 })
   const [newOnly, setNewOnly] = useState(false)
   const [offset, setOffset] = useState(0)
+  const [subdomainSearch, setSubdomainSearch] = useState("")
+  const subdomainsRef = useRef<HTMLElement>(null)
   const {
     subdomains,
     loading: subdomainsLoading,
@@ -48,6 +59,7 @@ export function ProgramDetail({ programId }: { programId: number }) {
   } = useSubdomains({
     programId,
     newOnly,
+    search: subdomainSearch,
     limit: PAGE_SIZE,
     offset,
     refreshInterval: hasActiveJobs ? 3000 : 15000,
@@ -58,6 +70,12 @@ export function ProgramDetail({ programId }: { programId: number }) {
     error: dnsError,
     reload: reloadDnsSummary,
   } = useDnsSummary(programId, hasActiveJobs ? 3000 : 15000)
+  const {
+    summary: httpSummary,
+    loading: httpLoading,
+    error: httpError,
+    reload: reloadHttpSummary,
+  } = useHttpSummary(programId, hasActiveJobs ? 3000 : 15000)
 
   const program = programs.find((item) => item.id === programId)
 
@@ -66,7 +84,19 @@ export function ProgramDetail({ programId }: { programId: number }) {
       reloadJobs(true),
       reloadSubdomains(true),
       reloadDnsSummary(true),
+      reloadHttpSummary(true),
     ])
+  }
+
+  function findSubdomain(hostname: string) {
+    setSubdomainSearch(hostname)
+    setOffset(0)
+    window.requestAnimationFrame(() => {
+      subdomainsRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      })
+    })
   }
 
   if (programsLoading) {
@@ -122,7 +152,7 @@ export function ProgramDetail({ programId }: { programId: number }) {
         }
       />
 
-      <FormMessage message={jobsError ?? subdomainsError ?? dnsError} />
+      <FormMessage message={jobsError ?? subdomainsError ?? dnsError ?? httpError} />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-8">
@@ -134,12 +164,26 @@ export function ProgramDetail({ programId }: { programId: number }) {
             <JobsTable jobs={jobs} loading={jobsLoading} />
           </section>
 
-          <section className="space-y-3">
+          <section ref={subdomainsRef} className="space-y-3">
             <SectionHeader
               title="Subdomains"
               description="Hostnames discovered for this program, newest first."
               actions={
-                <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-44">
+                    <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      type="search"
+                      value={subdomainSearch}
+                      onChange={(event) => {
+                        setSubdomainSearch(event.target.value)
+                        setOffset(0)
+                      }}
+                      placeholder="Filter hostnames"
+                      aria-label="Filter subdomains by hostname"
+                      className="pl-8"
+                    />
+                  </div>
                   <Button
                     variant={newOnly ? "default" : "outline"}
                     size="sm"
@@ -160,7 +204,7 @@ export function ProgramDetail({ programId }: { programId: number }) {
                     <RefreshCwIcon />
                     Refresh
                   </Button>
-                </>
+                </div>
               }
             />
             <SubdomainsTable
@@ -176,6 +220,12 @@ export function ProgramDetail({ programId }: { programId: number }) {
               onNext={() => setOffset(offset + PAGE_SIZE)}
             />
           </section>
+
+          <HttpServicesSection
+            programId={program.id}
+            refreshInterval={hasActiveJobs ? 3000 : 15000}
+            onFindSubdomain={findSubdomain}
+          />
         </div>
 
         <div className="space-y-6">
@@ -189,6 +239,12 @@ export function ProgramDetail({ programId }: { programId: number }) {
             summary={dnsSummary}
             loading={dnsLoading}
             error={dnsError}
+          />
+
+          <HttpSummaryCard
+            summary={httpSummary}
+            loading={httpLoading}
+            error={httpError}
           />
 
           <ProgramScopeForm

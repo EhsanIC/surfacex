@@ -511,6 +511,7 @@ export function QueueBoard({
     let skipped = 0
     let failed = 0
     const errors: string[] = []
+    const warnings: string[] = []
     const completedKeys: string[] = []
 
     await mapWithConcurrency(planned, 5, async ({ row, stages }) => {
@@ -528,7 +529,7 @@ export function QueueBoard({
         }
 
         try {
-          await apiFetch<Job>("/jobs", {
+          const job = await apiFetch<Job>("/jobs", {
             method: "POST",
             body: JSON.stringify({
               program_id: row.program.id,
@@ -536,6 +537,9 @@ export function QueueBoard({
               stage,
             }),
           })
+          if (job.warning) {
+            warnings.push(`${row.domain}: ${job.warning}`)
+          }
           queued += 1
           rowQueued += 1
         } catch (cause) {
@@ -585,6 +589,9 @@ export function QueueBoard({
       toast.error(message)
     } else {
       toast.success(message)
+    }
+    if (warnings.length > 0) {
+      toast.warning(warnings.slice(0, 2).join(" "))
     }
 
     try {

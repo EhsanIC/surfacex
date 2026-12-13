@@ -23,7 +23,10 @@ export type Job = {
   dropped: number | null
   newly_resolved: number | null
   no_longer_resolving: number | null
+  checked: number | null
+  responded: number | null
   error: string | null
+  warning: string | null
   started_at: string | null
   finished_at: string | null
   created_at: string
@@ -54,6 +57,48 @@ export type DnsSummary = {
   last_resolved_at: string | null
   last_error: string | null
 }
+
+export type HttpService = {
+  id: number
+  hostname: string
+  port: number
+  scheme: string
+  url: string
+  final_url: string | null
+  status_code: number | null
+  title: string | null
+  tech: string[]
+  headers: Record<string, string>
+  favicon: string | null
+  body_hash: string | null
+  content_length: number | null
+  signature: string | null
+  wildcard: boolean
+  stale: boolean
+  redirects_to_sibling: boolean
+  last_failure_reason: string | null
+  changed: boolean
+  is_new: boolean
+  first_seen: string
+  last_seen: string
+  last_checked_at: string
+}
+
+export type HttpSummary = {
+  total: number
+  live: number
+  stale: number
+  wildcard: number
+  new: number
+  changed: number
+  last_job_id: number | null
+  last_checked: number | null
+  last_responded: number | null
+  last_error: string | null
+  last_scan_at: string | null
+}
+
+export type HttpSort = "hostname" | "status" | "title" | "tech" | "final_url"
 
 export type Me = {
   ok: boolean

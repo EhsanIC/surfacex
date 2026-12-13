@@ -109,9 +109,11 @@ export function JobsTable({ jobs, loading, onRemoved }: JobsTableProps) {
                 <StatusBadge status={job.status} />
               </TableCell>
               <TableCell className="whitespace-nowrap text-muted-foreground">
-                {job.stages.includes("dns")
-                  ? `R ${formatNumber(job.newly_resolved)} · No longer ${formatNumber(job.no_longer_resolving)}`
-                  : `F ${formatNumber(job.found)} · N ${formatNumber(job.new)} · U ${formatNumber(job.updated)} · D ${formatNumber(job.dropped)}`}
+                {job.stages.includes("http")
+                  ? `C ${formatNumber(job.checked)} · R ${formatNumber(job.responded)}`
+                  : job.stages.includes("dns")
+                    ? `R ${formatNumber(job.newly_resolved)} · No longer ${formatNumber(job.no_longer_resolving)}`
+                    : `F ${formatNumber(job.found)} · N ${formatNumber(job.new)} · U ${formatNumber(job.updated)} · D ${formatNumber(job.dropped)}`}
               </TableCell>
               <TableCell className="whitespace-nowrap text-muted-foreground">
                 {formatDate(job.started_at)}

@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from db import connection
 from db.settings import HTTP_DNS_RECENCY_DAYS
 from schemas import (
+    STAGE_ORDER,
     DataCountsOut,
     DataRowOut,
     DnsSummaryOut,
@@ -34,7 +35,8 @@ PROGRAM_KEYS = ["id", "name", "scope", "enabled_stages", "created_at"]
 # Jobs always carry the program name, so the dashboard can render a jobs table
 # without a second /programs request (one query instead of two round trips).
 JOB_COLUMNS = """
-    j.id, j.program_id, p.name AS program_name, j.domain, j.stages, j.status,
+    j.id, j.program_id, p.name AS program_name, j.domain, j.stages,
+    j.remaining_stages, j.status,
     j.found, j.new, j.updated, j.dropped,
     j.newly_resolved, j.no_longer_resolving, j.checked, j.responded, j.error,
     j.started_at, j.finished_at, j.created_at
@@ -45,6 +47,7 @@ JOB_KEYS = [
     "program_name",
     "domain",
     "stages",
+    "remaining_stages",
     "status",
     "found",
     "new",
@@ -62,7 +65,7 @@ JOB_KEYS = [
 
 # INSERT ... RETURNING can only see the jobs row, so the name is added after.
 JOB_RETURNING = """
-    id, program_id, domain, stages, status,
+    id, program_id, domain, stages, remaining_stages, status,
     found, new, updated, dropped,
     newly_resolved, no_longer_resolving, checked, responded, error,
     started_at, finished_at, created_at
@@ -340,7 +343,7 @@ def replace_program_scope(program_id: int, payload: ProgramScopeIn) -> dict:
 
 # --- jobs -----------------------------------------------------------------
 
-SUPPORTED_STAGES = {"subdomains", "dns", "http"}
+SUPPORTED_STAGES = set(STAGE_ORDER)
 
 
 def _validate_stage(stage: str, enabled: list[str]) -> list[str]:
@@ -355,6 +358,15 @@ def _validate_stage(stage: str, enabled: list[str]) -> list[str]:
             detail=f"stage {stage!r} is not enabled for this program",
         )
     return [stage]
+
+
+def _requested_chain(payload: JobIn) -> list[str]:
+    """The ordered stages this request runs: the explicit chain, or the
+    single legacy stage. Duplicates collapse, order is preserved."""
+    if payload.stages is not None:
+        return list(dict.fromkeys(payload.stages))
+    assert payload.stage is not None  # JobIn validator guarantees one shape
+    return [payload.stage]
 
 
 @router.post("/jobs", status_code=201, response_model=JobOut)
@@ -373,7 +385,10 @@ def create_job(payload: JobIn) -> dict:
                     raise HTTPException(status_code=404, detail="program not found")
 
                 program_name, scope, enabled_stages = program
-                stages = _validate_stage(payload.stage, enabled_stages)
+                chain = _requested_chain(payload)
+                stages: list[str] = []
+                for stage in chain:
+                    stages.extend(_validate_stage(stage, enabled_stages))
 
                 if payload.domain:
                     domain = normalize_hostname(payload.domain)
@@ -391,18 +406,38 @@ def create_job(payload: JobIn) -> dict:
                         status_code=400, detail="domain is not in the program scope"
                     )
 
+                if len(chain) > 1:
+                    # A chained run must not leapfrog work already queued for
+                    # this domain: with more than one worker a later stage
+                    # could start before the active job finishes. Single-stage
+                    # requests keep the per-stage duplicate rule below.
+                    cur.execute(
+                        """
+                        SELECT 1 FROM jobs
+                        WHERE program_id = %s AND domain = %s
+                          AND status IN ('pending', 'running')
+                        LIMIT 1
+                        """,
+                        (payload.program_id, domain),
+                    )
+                    if cur.fetchone() is not None:
+                        raise HTTPException(
+                            status_code=409,
+                            detail="This domain already has an active job",
+                        )
+
                 cur.execute(
                     f"""
-                    INSERT INTO jobs (program_id, domain, stages)
-                    VALUES (%s, %s, %s)
+                    INSERT INTO jobs (program_id, domain, stages, remaining_stages)
+                    VALUES (%s, %s, %s, %s)
                     RETURNING {JOB_RETURNING}
                     """,
-                    (payload.program_id, domain, stages),
+                    (payload.program_id, domain, stages[:1], chain[1:]),
                 )
                 row = cur.fetchone()
 
                 warning = None
-                if stages == ["http"]:
+                if chain[0] == "http":
                     cur.execute(
                         """
                         SELECT count(*) FROM subdomains

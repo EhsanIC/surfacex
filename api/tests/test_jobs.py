@@ -274,3 +274,100 @@ def test_http_job_has_no_warning_when_a_host_is_resolved(admin, db) -> None:
 
     assert response.status_code == 201
     assert response.json()["warning"] is None
+
+
+# --- chained jobs ---------------------------------------------------------
+
+
+def test_create_chained_job_splits_first_and_remaining(admin, db) -> None:
+    program_id = make_program(admin)
+
+    response = admin.post(
+        "/jobs",
+        json={
+            "program_id": program_id,
+            "stages": ["subdomains", "dns", "http"],
+        },
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["stages"] == ["subdomains"]
+    assert body["remaining_stages"] == ["dns", "http"]
+    assert body["status"] == "pending"
+
+
+def test_create_chained_job_dedupes_stages(admin, db) -> None:
+    program_id = make_program(admin)
+
+    response = admin.post(
+        "/jobs",
+        json={"program_id": program_id, "stages": ["dns", "dns", "http"]},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["stages"] == ["dns"]
+    assert response.json()["remaining_stages"] == ["http"]
+
+
+def test_create_chained_job_rejects_unknown_stage(admin, db) -> None:
+    program_id = make_program(admin)
+
+    response = admin.post(
+        "/jobs",
+        json={"program_id": program_id, "stages": ["subdomains", "ports"]},
+    )
+
+    assert response.status_code == 422
+    assert admin.get("/jobs").json() == []
+
+
+def test_create_chained_job_rejects_a_disabled_stage(admin, db) -> None:
+    program_id = make_program(admin)
+    db.execute(
+        "UPDATE programs SET enabled_stages = '{subdomains}' WHERE id = %s",
+        (program_id,),
+    )
+
+    response = admin.post(
+        "/jobs",
+        json={"program_id": program_id, "stages": ["subdomains", "dns"]},
+    )
+
+    assert response.status_code == 400
+    assert "not enabled" in response.json()["detail"]
+    assert admin.get("/jobs").json() == []
+
+
+def test_create_chained_job_blocked_by_any_active_job(admin, db) -> None:
+    program_id = make_program(admin)
+    active = admin.post("/jobs", json={"program_id": program_id, "stage": "dns"})
+    assert active.status_code == 201
+
+    blocked = admin.post(
+        "/jobs",
+        json={
+            "program_id": program_id,
+            "stages": ["subdomains", "dns", "http"],
+        },
+    )
+    assert blocked.status_code == 409
+    assert blocked.json() == {"detail": "This domain already has an active job"}
+
+    # Single-stage requests are unaffected by the block.
+    single = admin.post(
+        "/jobs", json={"program_id": program_id, "stage": "subdomains"}
+    )
+    assert single.status_code == 201
+
+
+def test_create_job_rejects_both_stage_shapes(admin, db) -> None:
+    program_id = make_program(admin)
+
+    response = admin.post(
+        "/jobs",
+        json={"program_id": program_id, "stage": "dns", "stages": ["dns"]},
+    )
+
+    assert response.status_code == 422
+    assert admin.get("/jobs").json() == []

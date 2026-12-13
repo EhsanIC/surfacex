@@ -3,8 +3,10 @@
 Everything here lives under ``/worker/jobs`` and is default-deny: the router
 carries ``require_worker`` so a new route cannot forget the token check.
 
-A job runs exactly one stage. Discovery and DNS are separate queue entries;
-this module never creates a follow-up job.
+A job runs exactly one stage. Discovery and DNS are separate queue entries.
+For a chained run the API queues the next stage from ``remaining_stages``
+when this one completes successfully (see ``post_results``); the worker
+itself never runs more than the stage it claimed.
 """
 
 import logging
@@ -626,7 +628,7 @@ def _store_http_results(
     elif completed and checked == 0:
         # A clear message beats a silent empty job: this is usually HTTP
         # queued before DNS ever ran.
-        error = "no resolved hosts in scope; run DNS first"
+        error = "0 hosts to check — no resolved hosts in scope; run DNS first"
 
     cur.execute(
         """
@@ -658,6 +660,53 @@ def _store_http_results(
     }
 
 
+def _should_chain(stage: str, payload: ResultsIn) -> bool:
+    """Whether a completed job may queue its next chained stage.
+
+    Tool failures complete as ``done`` with an error (only ``/fail`` marks a
+    job ``failed``), so "done" alone is not success: a dnsx/httpx failure
+    stops the chain. A stage that simply had nothing eligible to check (the
+    HTTP ``checked == 0`` case) completes cleanly and the chain continues.
+    """
+    raw = payload.raw or {}
+    section = raw.get(stage) if isinstance(raw, dict) else None
+    if stage in ("dns", "http") and isinstance(section, dict):
+        return section.get("status") != "error"
+    return True
+
+
+def _enqueue_next(cur, *, program_id: int, domain: str, remaining: list[str]) -> None:
+    """Queue the next chained stage unless one is already active for it.
+
+    Runs inside the completing job's transaction, after its status update.
+    The ``WHERE NOT EXISTS`` guard plus the partial unique index on
+    (program_id, domain, stages) keep a manually queued copy of the next
+    stage from being duplicated.
+    """
+    next_stage = remaining[0]
+    cur.execute(
+        """
+        INSERT INTO jobs (program_id, domain, stages, remaining_stages)
+        SELECT %s, %s, %s, %s
+        WHERE NOT EXISTS (
+            SELECT 1 FROM jobs
+            WHERE program_id = %s AND domain = %s
+              AND status IN ('pending', 'running')
+              AND stages = %s
+        )
+        """,
+        (
+            program_id,
+            domain,
+            [next_stage],
+            remaining[1:],
+            program_id,
+            domain,
+            [next_stage],
+        ),
+    )
+
+
 @router.post("/{job_id}/results")
 def post_results(job_id: int, payload: ResultsIn) -> dict:
     """Store results for the one stage this running job requested."""
@@ -665,7 +714,8 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
         with conn.transaction():
             cur.execute(
                 """
-                SELECT j.program_id, j.domain, j.status, j.stages, p.scope
+                SELECT j.program_id, j.domain, j.status, j.stages,
+                       j.remaining_stages, p.scope
                 FROM jobs j JOIN programs p ON p.id = j.program_id
                 WHERE j.id = %s
                 FOR UPDATE OF j
@@ -675,7 +725,7 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
             row = cur.fetchone()
             if row is None:
                 raise HTTPException(status_code=404, detail="job not found")
-            program_id, domain, status, stages, scope = row
+            program_id, domain, status, stages, remaining_stages, scope = row
             if status != "running":
                 raise HTTPException(
                     status_code=409, detail=f"job is {status!r}, not 'running'"
@@ -692,15 +742,15 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
             stage = requested.pop()
 
             if stage == "subdomains":
-                return _store_discovery_results(
+                result = _store_discovery_results(
                     cur,
                     job_id=job_id,
                     program_id=program_id,
                     scope=scope,
                     payload=payload,
                 )
-            if stage == "dns":
-                return _store_dns_results(
+            elif stage == "dns":
+                result = _store_dns_results(
                     cur,
                     job_id=job_id,
                     program_id=program_id,
@@ -708,14 +758,27 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
                     scope=scope,
                     payload=payload,
                 )
-            return _store_http_results(
-                cur,
-                job_id=job_id,
-                program_id=program_id,
-                domain=domain,
-                scope=scope,
-                payload=payload,
-            )
+            else:
+                result = _store_http_results(
+                    cur,
+                    job_id=job_id,
+                    program_id=program_id,
+                    domain=domain,
+                    scope=scope,
+                    payload=payload,
+                )
+
+            # Chained run: queue the next stage in this same transaction, only
+            # when this job genuinely succeeded (see _should_chain). Failed
+            # jobs never reach here — /fail simply does not enqueue.
+            if remaining_stages and _should_chain(stage, payload):
+                _enqueue_next(
+                    cur,
+                    program_id=program_id,
+                    domain=domain,
+                    remaining=list(remaining_stages),
+                )
+            return result
 
 
 @router.post("/{job_id}/fail")

@@ -31,14 +31,23 @@ def make_job(
     domain: str = "example.com",
     status: str = "pending",
     stages: tuple[str, ...] = ("subdomains",),
+    remaining: tuple[str, ...] = (),
 ) -> int:
     """Insert a scan job and return its id."""
     row = db.execute(
-        "INSERT INTO jobs (program_id, domain, status, stages) "
-        "VALUES (%s, %s, %s, %s) RETURNING id",
-        (program_id, domain, status, list(stages)),
+        "INSERT INTO jobs (program_id, domain, status, stages, remaining_stages) "
+        "VALUES (%s, %s, %s, %s, %s) RETURNING id",
+        (program_id, domain, status, list(stages), list(remaining)),
     ).fetchone()
     return row[0]
+
+
+def jobs_for(db: psycopg.Connection, program_id: int) -> list[tuple]:
+    return db.execute(
+        "SELECT stages, remaining_stages, status FROM jobs "
+        "WHERE program_id = %s ORDER BY id",
+        (program_id,),
+    ).fetchall()
 
 
 def seed_subdomain(
@@ -822,4 +831,169 @@ def test_dns_results_unknown_job_returns_404(client, auth, db) -> None:
 
     assert response.status_code == 404
     assert response.json() == {"detail": "job not found"}
+
+
+# --- chained runs ---------------------------------------------------------
+
+
+def test_chain_queues_next_stage_on_completion(client, auth, db) -> None:
+    program_id = make_program(db, stages=("subdomains", "dns", "http"))
+    job_id = make_job(
+        db,
+        program_id,
+        status="running",
+        stages=("subdomains",),
+        remaining=("dns", "http"),
+    )
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/results",
+        headers=auth,
+        json={
+            "subdomains": [
+                {"hostname": "www.example.com", "sources": ["crtsh"]}
+            ]
+        },
+    )
+    assert response.status_code == 200
+
+    assert jobs_for(db, program_id) == [
+        (["subdomains"], ["dns", "http"], "done"),
+        (["dns"], ["http"], "pending"),
+    ]
+
+
+def test_chain_stops_when_the_job_fails(client, auth, db) -> None:
+    program_id = make_program(db, stages=("subdomains", "dns", "http"))
+    job_id = make_job(
+        db, program_id, status="running", remaining=("dns", "http")
+    )
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/fail",
+        headers=auth,
+        json={"error": "every source failed"},
+    )
+    assert response.status_code == 200
+    assert jobs_for(db, program_id) == [
+        (["subdomains"], ["dns", "http"], "failed")
+    ]
+
+
+def test_chain_stops_on_a_dns_tool_failure(client, auth, db) -> None:
+    program_id = make_program(db, stages=("subdomains", "dns", "http"))
+    job_id = make_job(
+        db, program_id, status="running", stages=("dns",), remaining=("http",)
+    )
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/results",
+        headers=auth,
+        json={
+            "dns": [],
+            "raw": {"dns": {"status": "error", "error": "dnsx is not installed"}},
+        },
+    )
+    assert response.status_code == 200
+
+    # dnsx failing completes the job as done+error, but must not chain.
+    assert jobs_for(db, program_id) == [(["dns"], ["http"], "done")]
+
+
+def test_chain_continues_when_dns_has_no_hosts(client, auth, db) -> None:
+    program_id = make_program(db, stages=("subdomains", "dns", "http"))
+    job_id = make_job(
+        db, program_id, status="running", stages=("dns",), remaining=("http",)
+    )
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/results", headers=auth, json={"dns": []}
+    )
+    assert response.status_code == 200
+
+    assert jobs_for(db, program_id) == [
+        (["dns"], ["http"], "done"),
+        (["http"], [], "pending"),
+    ]
+
+
+def test_chain_continues_after_http_finds_no_eligible_hosts(client, auth, db) -> None:
+    program_id = make_program(db, stages=("subdomains", "dns", "http"))
+    job_id = make_job(
+        db, program_id, status="running", stages=("http",), remaining=("dns",)
+    )
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/results",
+        headers=auth,
+        json={
+            "http": [],
+            "raw": {
+                "http": {
+                    "status": "ok",
+                    "completed": True,
+                    "checked": 0,
+                    "checked_hostnames": [],
+                }
+            },
+        },
+    )
+    assert response.status_code == 200
+
+    status, error = db.execute(
+        "SELECT status, error FROM jobs WHERE id = %s", (job_id,)
+    ).fetchone()
+    assert status == "done"
+    assert "0 hosts to check" in error
+    assert jobs_for(db, program_id)[1] == (["dns"], [], "pending")
+
+
+def test_chain_skips_a_next_stage_that_is_already_active(client, auth, db) -> None:
+    program_id = make_program(db, stages=("subdomains", "dns", "http"))
+    job_id = make_job(
+        db,
+        program_id,
+        status="running",
+        stages=("subdomains",),
+        remaining=("dns", "http"),
+    )
+    make_job(db, program_id, stages=("dns",))  # manually queued meanwhile
+
+    response = client.post(
+        f"/worker/jobs/{job_id}/results",
+        headers=auth,
+        json={
+            "subdomains": [
+                {"hostname": "www.example.com", "sources": ["crtsh"]}
+            ]
+        },
+    )
+    assert response.status_code == 200
+
+    # No second DNS job, and the rest of the chain is dropped with it.
+    assert jobs_for(db, program_id) == [
+        (["subdomains"], ["dns", "http"], "done"),
+        (["dns"], [], "pending"),
+    ]
+
+
+def test_completing_twice_does_not_chain_twice(client, auth, db) -> None:
+    program_id = make_program(db, stages=("subdomains", "dns", "http"))
+    job_id = make_job(
+        db, program_id, status="running", remaining=("dns",)
+    )
+    payload = {
+        "subdomains": [{"hostname": "www.example.com", "sources": ["crtsh"]}]
+    }
+
+    first = client.post(
+        f"/worker/jobs/{job_id}/results", headers=auth, json=payload
+    )
+    assert first.status_code == 200
+
+    second = client.post(
+        f"/worker/jobs/{job_id}/results", headers=auth, json=payload
+    )
+    assert second.status_code == 409
+    assert len(jobs_for(db, program_id)) == 2
 

@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class ProgramIn(BaseModel):
@@ -27,10 +27,31 @@ class ProgramScopeIn(BaseModel):
     domains: list[str] = Field(min_length=1)
 
 
+# The one ordered stage list the chain logic walks. A future stage (for
+# example ports) chains by adding one item here plus its worker/API logic.
+STAGE_ORDER = ["subdomains", "dns", "http"]
+
+
 class JobIn(BaseModel):
     program_id: int
     domain: str | None = None
-    stage: Literal["subdomains", "dns", "http"] = "subdomains"
+    # Single-stage request (the original shape) ...
+    stage: Literal["subdomains", "dns", "http"] | None = None
+    # ... or a chained request: stages run in the order given, each
+    # completion queueing the next. Exactly one of the two must be sent.
+    stages: list[Literal["subdomains", "dns", "http"]] | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one_shape(self):
+        if self.stage is not None and self.stages is not None:
+            raise ValueError("provide exactly one of stage or stages")
+        if self.stages is not None and len(self.stages) == 0:
+            raise ValueError("stages must not be empty")
+        if self.stage is None and self.stages is None:
+            # Backwards compatible default: no stage named means discovery,
+            # exactly as before chained runs existed.
+            self.stage = "subdomains"
+        return self
 
 
 class JobOut(BaseModel):
@@ -39,6 +60,7 @@ class JobOut(BaseModel):
     program_name: str
     domain: str
     stages: list[str]
+    remaining_stages: list[str] = []
     status: str
     found: int | None = None
     new: int | None = None

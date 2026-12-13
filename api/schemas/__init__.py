@@ -2,6 +2,7 @@
 
 from .auth import LoginIn
 from .dashboard import (
+    DataCountsOut,
     DataHttpOut,
     DataRowOut,
     DnsSummaryOut,
@@ -23,6 +24,7 @@ from .worker import (
 )
 
 __all__ = [
+    "DataCountsOut",
     "DataHttpOut",
     "DataRowOut",
     "DnsResultIn",

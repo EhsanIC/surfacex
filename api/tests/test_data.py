@@ -19,6 +19,7 @@ def add_subdomain(
     hostname: str,
     *,
     resolved: bool = True,
+    checked: bool = True,
     ips: list[str] | None = None,
     cname: str | None = None,
 ) -> None:
@@ -27,7 +28,9 @@ def add_subdomain(
         INSERT INTO subdomains
             (program_id, hostname, sources, ips, cname, resolved,
              dns_checked_at, last_resolved_at)
-        VALUES (%s, %s, %s, %s, %s, %s, now(), CASE WHEN %s THEN now() END)
+        VALUES (%s, %s, %s, %s, %s, %s,
+                CASE WHEN %s THEN now() END,
+                CASE WHEN %s THEN now() END)
         """,
         (
             program_id,
@@ -36,6 +39,7 @@ def add_subdomain(
             ips or [],
             cname,
             resolved,
+            checked,
             resolved,
         ),
     )
@@ -98,6 +102,8 @@ def test_data_returns_one_row_per_subdomain_with_all_services(db, admin):
     assert www["resolved"] is True
     assert www["ips"] == ["192.0.2.1"]
     assert www["cname"] == "cdn.example.net"
+    for service in www["http"]:
+        assert service.pop("last_checked_at")
     assert www["http"] == [
         {
             "port": 80,
@@ -109,6 +115,12 @@ def test_data_returns_one_row_per_subdomain_with_all_services(db, admin):
             "tech": ["nginx"],
             "wildcard": False,
             "stale": False,
+            "headers": {},
+            "favicon": None,
+            "content_length": None,
+            "redirects_to_sibling": False,
+            "changed": False,
+            "is_new": False,
         },
         {
             "port": 443,
@@ -120,6 +132,12 @@ def test_data_returns_one_row_per_subdomain_with_all_services(db, admin):
             "tech": ["nginx"],
             "wildcard": False,
             "stale": False,
+            "headers": {},
+            "favicon": None,
+            "content_length": None,
+            "redirects_to_sibling": False,
+            "changed": False,
+            "is_new": False,
         },
     ]
 
@@ -159,3 +177,44 @@ def test_data_filters_resolved_and_paginates(db, admin):
     second = admin.get("/data?limit=1&offset=1").json()
     assert [row["hostname"] for row in first] == ["a.example.com"]
     assert [row["hostname"] for row in second] == ["b.example.com"]
+
+
+def test_data_view_filter_and_counts(db, admin):
+    program_id = make_program(db)
+    add_subdomain(db, program_id, "live.example.com")
+    add_service(db, program_id, "live.example.com", 443)
+    add_subdomain(
+        db, program_id, "pending.example.com", resolved=False, checked=False
+    )
+    add_subdomain(db, program_id, "mail.example.com")
+    add_subdomain(db, program_id, "dead.example.com", resolved=False)
+
+    live = admin.get("/data?view=live").json()
+    assert [row["hostname"] for row in live] == [
+        "live.example.com",
+        "pending.example.com",
+    ]
+
+    pending = admin.get("/data?view=pending").json()
+    assert [row["hostname"] for row in pending] == ["pending.example.com"]
+
+    everything = admin.get("/data?view=all").json()
+    assert len(everything) == 4
+
+    counts = admin.get("/data/counts").json()
+    assert counts == {"all": 4, "live": 2, "pending": 1}
+
+    scoped = admin.get("/data/counts?search=pending").json()
+    assert scoped == {"all": 1, "live": 1, "pending": 1}
+
+
+def test_data_filter_by_id(db, admin):
+    program_id = make_program(db)
+    add_subdomain(db, program_id, "one.example.com")
+    add_subdomain(db, program_id, "two.example.com")
+    target_id = db.execute(
+        "SELECT id FROM subdomains WHERE hostname = 'two.example.com'"
+    ).fetchone()[0]
+
+    rows = admin.get(f"/data?id={target_id}").json()
+    assert [row["hostname"] for row in rows] == ["two.example.com"]

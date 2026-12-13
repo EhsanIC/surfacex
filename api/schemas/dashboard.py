@@ -17,6 +17,8 @@ class ProgramOut(BaseModel):
     scope: list[str]
     enabled_stages: list[str]
     created_at: datetime
+    hosts_count: int = 0
+    live_count: int = 0
 
 
 class ProgramScopeIn(BaseModel):
@@ -79,6 +81,13 @@ class DataHttpOut(BaseModel):
     tech: list[str]
     wildcard: bool
     stale: bool
+    headers: dict = {}
+    favicon: str | None = None
+    content_length: int | None = None
+    redirects_to_sibling: bool = False
+    changed: bool = False
+    is_new: bool = False
+    last_checked_at: datetime | None = None
 
 
 class DataRowOut(BaseModel):
@@ -101,7 +110,16 @@ class DataRowOut(BaseModel):
     last_resolved_at: datetime | None = None
     first_seen: datetime
     last_seen: datetime
+    is_new: bool = False
     http: list[DataHttpOut]
+
+
+class DataCountsOut(BaseModel):
+    """Chip counts for the inventory views, under the same search/program."""
+
+    all: int
+    live: int
+    pending: int
 
 
 class DnsSummaryOut(BaseModel):

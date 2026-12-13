@@ -43,6 +43,37 @@ def test_list_programs_returns_created(admin, db) -> None:
     assert [p["name"] for p in response.json()] == ["Acme", "Globex"]
 
 
+def test_list_programs_includes_host_counts(admin, db) -> None:
+    with_service = make_program(admin, ["example.com"])
+    db.execute(
+        """
+        INSERT INTO subdomains (program_id, hostname, sources)
+        VALUES (%s, 'www.example.com', %s)
+        """,
+        (with_service, ["crtsh"]),
+    )
+    db.execute(
+        """
+        INSERT INTO subdomains (program_id, hostname, sources)
+        VALUES (%s, 'api.example.com', %s)
+        """,
+        (with_service, ["crtsh"]),
+    )
+    db.execute(
+        """
+        INSERT INTO http_services
+            (program_id, hostname, port, scheme, url, status_code)
+        VALUES (%s, 'www.example.com', 443, 'https',
+                'https://www.example.com/', 200)
+        """,
+        (with_service,),
+    )
+
+    programs = {p["id"]: p for p in admin.get("/programs").json()}
+    assert programs[with_service]["hosts_count"] == 2
+    assert programs[with_service]["live_count"] == 1
+
+
 def test_programs_are_stored(admin, db) -> None:
     admin.post("/programs", json={"name": "Acme", "scope": ["example.com"]})
     row = db.execute(

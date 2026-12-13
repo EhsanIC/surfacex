@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from db import connection
 from db.settings import HTTP_DNS_RECENCY_DAYS
 from schemas import (
+    DataCountsOut,
     DataRowOut,
     DnsSummaryOut,
     HttpServiceOut,
@@ -118,6 +119,17 @@ DATA_SQL = """
            s.sources, s.ips, s.cname, s.resolved,
            s.dns_checked_at, s.last_resolved_at, s.first_seen, s.last_seen,
            COALESCE(
+               s.first_seen_job_id = (
+                   SELECT j.id FROM jobs j
+                   WHERE j.program_id = s.program_id
+                     AND 'subdomains' = ANY(j.stages)
+                     AND j.status = 'done'
+                   ORDER BY j.finished_at DESC NULLS LAST, j.id DESC
+                   LIMIT 1
+               ),
+               false
+           ) AS is_new,
+           COALESCE(
                jsonb_agg(
                    jsonb_build_object(
                        'port', h.port,
@@ -128,7 +140,34 @@ DATA_SQL = """
                        'title', h.title,
                        'tech', h.tech,
                        'wildcard', h.wildcard,
-                       'stale', h.stale
+                       'stale', h.stale,
+                       'headers', h.headers,
+                       'favicon', h.favicon,
+                       'content_length', h.content_length,
+                       'redirects_to_sibling', h.redirects_to_sibling,
+                       'is_new', COALESCE(
+                           h.first_seen_job_id = (
+                               SELECT j.id FROM jobs j
+                               WHERE j.program_id = h.program_id
+                                 AND 'http' = ANY(j.stages)
+                                 AND j.status = 'done'
+                               ORDER BY j.id DESC
+                               LIMIT 1
+                           ),
+                           false
+                       ),
+                       'changed', COALESCE(
+                           h.changed AND h.last_job_id = (
+                               SELECT j.id FROM jobs j
+                               WHERE j.program_id = h.program_id
+                                 AND 'http' = ANY(j.stages)
+                                 AND j.status = 'done'
+                               ORDER BY j.id DESC
+                               LIMIT 1
+                           ),
+                           false
+                       ),
+                       'last_checked_at', h.last_checked_at
                    )
                    ORDER BY h.port
                ) FILTER (WHERE h.id IS NOT NULL),
@@ -157,8 +196,37 @@ DATA_KEYS = [
     "last_resolved_at",
     "first_seen",
     "last_seen",
+    "is_new",
     "http",
 ]
+
+# "Live web" keeps freshly discovered hosts visible: a hostname with a stored
+# web service, or one DNS has not checked yet (pending). Checked hosts with no
+# service (unresolved, or resolved-but-no-web) are one click away under "all".
+HAS_HTTP_SQL = (
+    "EXISTS (SELECT 1 FROM http_services x "
+    "WHERE x.program_id = s.program_id AND x.hostname = s.hostname)"
+)
+LIVE_SQL = f"(s.dns_checked_at IS NULL OR {HAS_HTTP_SQL})"
+PENDING_SQL = "s.dns_checked_at IS NULL"
+
+
+def _data_filters(
+    program_id: int | None, search: str
+) -> tuple[list[str], list]:
+    clauses: list[str] = []
+    params: list = []
+    if program_id is not None:
+        clauses.append("s.program_id = %s")
+        params.append(program_id)
+    search = search.strip()
+    if search:
+        like = f"%{search}%"
+        clauses.append(
+            "(s.hostname ILIKE %s OR s.cname ILIKE %s OR p.name ILIKE %s)"
+        )
+        params.extend([like, like, like])
+    return clauses, params
 
 
 def _program(row: tuple) -> dict:
@@ -172,12 +240,29 @@ def _job(row: tuple) -> dict:
 # --- programs -------------------------------------------------------------
 
 
+PROGRAM_LIST_KEYS = PROGRAM_KEYS + ["hosts_count", "live_count"]
+
+
 @router.get("/programs", response_model=list[ProgramOut])
 def list_programs() -> list[dict]:
     with connection() as conn, conn.cursor() as cur:
-        cur.execute(f"SELECT {PROGRAM_COLUMNS} FROM programs ORDER BY id")
+        cur.execute(
+            f"""
+            SELECT {PROGRAM_COLUMNS},
+                   (SELECT count(*) FROM subdomains s
+                     WHERE s.program_id = programs.id) AS hosts_count,
+                   (SELECT count(DISTINCT s.id)
+                      FROM subdomains s
+                      JOIN http_services h
+                        ON h.program_id = s.program_id
+                       AND h.hostname = s.hostname
+                     WHERE s.program_id = programs.id) AS live_count
+            FROM programs
+            ORDER BY id
+            """
+        )
         rows = cur.fetchall()
-    return [_program(row) for row in rows]
+    return [dict(zip(PROGRAM_LIST_KEYS, row)) for row in rows]
 
 
 @router.post("/programs", status_code=201, response_model=ProgramOut)
@@ -471,10 +556,52 @@ def list_subdomains(
     return [dict(zip(SUBDOMAIN_KEYS, row)) for row in rows]
 
 
+@router.get("/data/counts", response_model=DataCountsOut)
+def data_counts(
+    program_id: int | None = Query(
+        default=None, description="Only hostnames in this program"
+    ),
+    search: str = Query(
+        default="",
+        max_length=253,
+        description="Hostname, CNAME or program name contains this text",
+    ),
+) -> dict:
+    """Counts for the live/pending/all chips, under the same filters."""
+    clauses, params = _data_filters(program_id, search)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT count(*),
+                   count(*) FILTER (WHERE {LIVE_SQL}),
+                   count(*) FILTER (WHERE {PENDING_SQL})
+            FROM subdomains s
+            JOIN programs p ON p.id = s.program_id
+            {where}
+            """,
+            params,
+        )
+        total, live, pending = cur.fetchone()
+    return {"all": total, "live": live, "pending": pending}
+
+
 @router.get("/data", response_model=list[DataRowOut])
 def list_data(
     program_id: int | None = Query(
         default=None, description="Only hostnames in this program"
+    ),
+    id: int | None = Query(
+        default=None, description="Only the hostname with this subdomain id"
+    ),
+    view: str | None = Query(
+        default=None,
+        pattern="^(live|pending|all)$",
+        description=(
+            "Named view: live (web service or pending), pending "
+            "(never DNS-checked) or all. Takes precedence over "
+            "resolved/has_http"
+        ),
     ),
     resolved: bool | None = Query(
         default=None, description="Filter by the last DNS answer"
@@ -492,27 +619,20 @@ def list_data(
     offset: int = Query(default=0, ge=0),
 ) -> list[dict]:
     """Flat inventory: one row per hostname across every program."""
-    clauses: list[str] = []
-    params: list = []
-    if program_id is not None:
-        clauses.append("s.program_id = %s")
-        params.append(program_id)
-    if resolved is not None:
-        clauses.append("s.resolved = %s")
-        params.append(resolved)
-    if has_http is not None:
-        exists = (
-            "EXISTS (SELECT 1 FROM http_services x "
-            "WHERE x.program_id = s.program_id AND x.hostname = s.hostname)"
-        )
-        clauses.append(exists if has_http else f"NOT {exists}")
-    search = search.strip()
-    if search:
-        like = f"%{search}%"
-        clauses.append(
-            "(s.hostname ILIKE %s OR s.cname ILIKE %s OR p.name ILIKE %s)"
-        )
-        params.extend([like, like, like])
+    clauses, params = _data_filters(program_id, search)
+    if id is not None:
+        clauses.append("s.id = %s")
+        params.append(id)
+    if view == "pending":
+        clauses.append(PENDING_SQL)
+    elif view == "live":
+        clauses.append(LIVE_SQL)
+    elif view is None:
+        if resolved is not None:
+            clauses.append("s.resolved = %s")
+            params.append(resolved)
+        if has_http is not None:
+            clauses.append(HAS_HTTP_SQL if has_http else f"NOT {HAS_HTTP_SQL}")
 
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     params.extend([limit, offset])

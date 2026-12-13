@@ -87,6 +87,7 @@ cd api
 uv venv --python 3.12
 uv pip install -r requirements.txt
 # set DATABASE_URL and WORKER_TOKEN, then:
+uv run python db/migrate.py   # create/update the schema
 uv run uvicorn main:app --reload
 
 # Worker

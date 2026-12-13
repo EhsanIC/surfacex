@@ -142,6 +142,33 @@ Three timestamps have distinct meanings:
 A dnsx failure completes the job with an error on the DNS summary card and does
 not mark any host unresolved or change its existing answer.
 
+### HTTP probing
+
+HTTP is a separate job, never chained after DNS. Install ProjectDiscovery's
+`httpx` (for example
+`go install github.com/projectdiscovery/httpx/cmd/httpx@latest`) and make sure
+`HTTPX_BIN` points at it, not at Python's unrelated `httpx` package. The worker
+checks the version banner at startup and refuses a binary older than
+`HTTPX_MIN_VERSION`.
+
+Only hostnames that resolved within `HTTP_DNS_RECENCY_DAYS` are probed, on the
+ports in `HTTPX_PORTS` (80 and 443 by default). One row is stored per host+port:
+
+- A host that does not answer is counted in `checked`, not stored as a service.
+- Redirects are followed only when they stay on the same host (`-fhr`), capped
+  by `HTTPX_MAX_REDIRECTS`. An off-host `Location` is recorded as the final URL
+  but is never requested, so a scan cannot leave its scope through a redirect.
+- A page that stops answering is marked stale after three completed runs that
+  actually probed it, and recovers when it answers again. Nothing is deleted.
+- Services that share a composite signature (status + title + size bucket +
+  favicon) across a meaningful share of one domain are flagged wildcard/parked.
+- A port-80 row whose final URL is the same host's other port is flagged as a
+  sibling redirect and dimmed in the dashboard.
+
+Set `HTTPX_ENABLED=false` to make HTTP jobs fail immediately with a clear
+message without probing anything. Queue jobs from the Queue page; a job queued
+before DNS has run completes with "run DNS first" instead of silent emptiness.
+
 ### Configuration
 
 | Variable | Used by | Purpose |
@@ -150,6 +177,7 @@ not mark any host unresolved or change its existing answer.
 | `WORKER_TOKEN` | API, Worker | Shared secret for worker authentication |
 | `STUCK_JOB_TIMEOUT_SECONDS` | API | Seconds a job may stay `running` before it is requeued (default 1800) |
 | `MAX_JOB_ATTEMPTS` | API | Claims before a stuck job is marked failed (default 3) |
+| `HTTP_DNS_RECENCY_DAYS` | API | Only hostnames resolved within this many days are eligible for HTTP (default 30) |
 | `ADMIN_USERNAME` | API | Single dashboard admin username |
 | `ADMIN_PASSWORD` | API | Single dashboard admin password |
 | `SESSION_SECRET` | API | Signs the dashboard login cookie |
@@ -175,6 +203,17 @@ not mark any host unresolved or change its existing answer.
 | `DNSX_RETRY` | Worker | dnsx retry count per name (default 2) |
 | `DNSX_TIMEOUT_SECONDS` | Worker | Hard dnsx subprocess timeout (default 120) |
 | `DNSX_RESOLVERS_FILE` | Worker | Resolver list path, relative to `worker/` (default `resolvers.txt`) |
+| `HTTPX_ENABLED` | Worker | Global HTTP kill switch; `false` fails HTTP jobs without probing (default `true`) |
+| `HTTPX_BIN` | Worker | Name or full path to ProjectDiscovery `httpx` (default `httpx`) |
+| `HTTPX_MIN_VERSION` | Worker | Refuse an older httpx binary (default `1.6.0`) |
+| `HTTPX_PORTS` | Worker | Ports probed by the HTTP stage (default `80,443`) |
+| `HTTPX_THREADS` | Worker | httpx worker threads (default 50) |
+| `HTTPX_RATE_LIMIT` | Worker | httpx requests per second (default 150) |
+| `HTTPX_TIMEOUT_SECONDS` | Worker | Per-request timeout (default 10) |
+| `HTTPX_MAX_RUNTIME_SECONDS` | Worker | Hard ceiling for one HTTP run (default 1800) |
+| `HTTPX_MAX_HOSTS` | Worker | Refuse an HTTP run above this many hosts (default 5000) |
+| `HTTPX_MAX_REDIRECTS` | Worker | Same-host redirect cap (default 5) |
+| `HTTPX_RESPONSE_READ_BYTES` | Worker | Body bytes read for hashing and tech detection (default 65536) |
 | `API_TIMEOUT_SECONDS` | Worker | API request timeout (default 30) |
 | `RETRY_ATTEMPTS` | Worker | Total API attempts per request (default 3) |
 | `LOG_LEVEL` | Worker | Stdout log level (default `INFO`) |
@@ -201,10 +240,10 @@ Active scanning stages should always run from a machine you control, never from 
 - [x] Worker with passive subdomain discovery (nine source modules; keyless set is configurable)
 - [x] Dashboard with programs, jobs, and results
 - [x] DNS resolution as a separate queued stage (`dnsx`)
-- [ ] HTTP probing and limited port checks
+- [x] HTTP probing on ports 80 and 443 (`httpx`)
+- [x] HTTP enrichment (title, technologies, favicon, headers, final URL)
 - [ ] Opt-in vulnerability checks
 - [ ] DNS brute force with wildcard filtering
-- [ ] HTTP enrichment (favicon, headers, final URL, redirect chain)
 - [ ] c99 manual import
 - [ ] Telegram alerts (new or changed hosts and services)
 - [ ] Scheduled scans

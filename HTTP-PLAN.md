@@ -307,3 +307,50 @@ Gate: several stable runs, documented limits, no recurring surprises.
 - TLS summary and certificate alternative names (later).
 - Change notifications (later; the stored fields make them possible).
 - HTTP enrichment beyond the agreed first-release fields.
+Fix before building
+
+1. Following redirects can break your scope guarantee.
+The plan says "no out-of-scope host is ever probed", but a default httpx run with redirect following will happily hit SSO providers, third-party domains and so on. Decide now:
+
+Follow only same-host redirects (-fhr, with a -maxr cap), or
+Don't follow off-host redirects, and just record the Location as the final URL.
+
+Check in Phase 0 whether the 80→443 hop counts as "same host" for that flag.
+
+2. The stale rule needs negative evidence, and the plan doesn't say where it comes from.
+httpx only outputs hosts that responded. Stale marking needs to know which hosts were checked and didn't respond, yet non-responders are "counted, not stored". Simplest fix: the API receives the checked-host set (or the worker sends non-responders) and treats "existing service row for a checked host, absent from results" as one failed check. Related gaps:
+
+Hosts that drop out of DNS eligibility are never checked, so they never go stale. Decide whether DNS loss marks them stale directly.
+Cancelled, timed-out or max-duration runs must not count as failures. Hosts never reached are "not checked", not "failed". Positive evidence from a partial run is safe to upsert, but failure counting should apply only to completed runs.
+Failure type matters. A timeout or WAF block is weaker evidence than connection refused. At minimum, store the failure reason.
+
+3. "Default-on", "All" and "queue HTTP only" aren't fully reconciled.
+Is HTTP included in the All button? If so, it must run after DNS finishes, otherwise All produces a zero-result HTTP job. The fix is to snapshot eligible hosts when the job starts, not when it's queued. Also write down the dependency or chaining rule.
+
+4. Exact body-hash matching is fragile for wildcard detection.
+Parked and wildcard pages often embed nonces, timestamps or the hostname itself, so the hashes differ. Consider a composite signature (status + title + content length bucket + favicon hash), and reuse any wildcard flag your shuffledns/DNS stage already produces. Also verify that httpx's own hash respects your 64 KB cap (check -rstr and the hash flags). Storing bodies is out of scope, so you can't recompute it yourself.
+
+5. Verify these httpx behaviors in Phase 0 rather than assuming them:
+
+Whether -ports 80,443 tries both schemes on each port, and how -no-fallback changes that.
+A deterministic tiebreak for "both schemes answer on one port" (e.g. https on 443, http on 80).
+Any 4xx/5xx or WAF block counts as "responded" and is a real service. Write that down explicitly.
+Pin a minimum httpx version, not just "is it ProjectDiscovery's". JSON field names and flags shift between releases.
+Smaller notes
+Port 80 and 443 rows often share a final URL. That's intended, but flag the 80 row as "redirects to sibling" so the future table can de-emphasise it.
+Pass hostnames via stdin or a file, never shell interpolation, and validate them first, since they come from your DB.
+Default-on for every program ignores programs with rate caps, required headers or "no automated scanning" rules. You decided against a per-program toggle, which is fine, but a global kill switch and a per-program rate override would be cheap insurance.
+Add a recency window for "resolved via DNS", so a host that resolved eight months ago isn't probed forever.
+The first release has no way to view results beyond the DB. That's acceptable, but even a service count on the job row, or a simple read-only endpoint, makes Phase 2 verification much less painful.
+Define the unique key explicitly (probably program + host + port) before writing the migration, and normalise final URLs now, since the nuclei stage will consume them.
+Suggested controlled target for Phase 1
+
+Your gate needs a local target that exercises every rule. A small docker-compose with nginx vhosts would cover:
+
+an 80→443 redirect
+an off-host redirect
+a wildcard or parked pair with dynamic content in the body
+a slow host
+a dark host
+a large streaming body
+a TLS-only host and a 403 host

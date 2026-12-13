@@ -4,10 +4,12 @@ import { useCallback, useEffect, useState } from "react"
 
 import { errorMessage } from "@/lib/api"
 import { cachedApiFetch } from "@/lib/query-cache"
-import type { DataRow } from "@/lib/types"
+import type { DataRow, DataView } from "@/lib/types"
 
 type UseDataRowsOptions = {
   programId?: number | null
+  id?: number | null
+  view?: DataView | null
   resolved?: boolean | null
   hasHttp?: boolean | null
   search?: string
@@ -18,6 +20,8 @@ type UseDataRowsOptions = {
 
 export function useDataRows({
   programId = null,
+  id = null,
+  view = null,
   resolved = null,
   hasHttp = null,
   search = "",
@@ -43,6 +47,12 @@ export function useDataRows({
       if (programId !== null) {
         params.set("program_id", String(programId))
       }
+      if (id !== null) {
+        params.set("id", String(id))
+      }
+      if (view !== null) {
+        params.set("view", view)
+      }
       if (resolved !== null) {
         params.set("resolved", String(resolved))
       }
@@ -67,7 +77,7 @@ export function useDataRows({
         }
       }
     },
-    [hasHttp, limit, offset, programId, resolved, search]
+    [hasHttp, id, limit, offset, programId, resolved, search, view]
   )
 
   useEffect(() => {

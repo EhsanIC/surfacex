@@ -4,6 +4,8 @@ export type Program = {
   scope: string[]
   enabled_stages: string[]
   created_at: string
+  hosts_count?: number
+  live_count?: number
 }
 
 export type JobStatus = "pending" | "running" | "done" | "failed"
@@ -56,6 +58,21 @@ export type DataHttpService = {
   tech: string[]
   wildcard: boolean
   stale: boolean
+  headers: Record<string, string>
+  favicon: string | null
+  content_length: number | null
+  redirects_to_sibling: boolean
+  changed: boolean
+  is_new: boolean
+  last_checked_at: string | null
+}
+
+export type DataView = "live" | "pending" | "all"
+
+export type DataCounts = {
+  all: number
+  live: number
+  pending: number
 }
 
 export type DataRow = {
@@ -71,6 +88,7 @@ export type DataRow = {
   last_resolved_at: string | null
   first_seen: string
   last_seen: string
+  is_new: boolean
   http: DataHttpService[]
 }
 

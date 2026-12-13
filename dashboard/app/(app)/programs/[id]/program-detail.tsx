@@ -6,31 +6,69 @@ import {
   ArrowLeftIcon,
   RefreshCwIcon,
   SearchIcon,
-  SparklesIcon,
+  SlidersHorizontalIcon,
 } from "lucide-react"
 
 import { Button, buttonVariants } from "@/components/atoms/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/atoms/dialog"
 import { Input } from "@/components/atoms/input"
 import { Skeleton } from "@/components/atoms/skeleton"
 import { EmptyState } from "@/components/molecules/empty-state"
 import { FormMessage } from "@/components/molecules/form-message"
 import { PageHeader } from "@/components/molecules/page-header"
 import { Pagination } from "@/components/molecules/pagination"
-import { SectionHeader } from "@/components/molecules/section-header"
-import { JobsTable } from "@/components/organisms/jobs-table"
-import { DnsSummaryCard } from "@/components/organisms/dns-summary-card"
+import { ViewChips } from "@/components/molecules/view-chips"
+import { DataTable } from "@/components/organisms/data-table"
+import { HostDetailSheet } from "@/components/organisms/host-detail-sheet"
 import { HttpServicesSection } from "@/components/organisms/http-services-section"
-import { HttpSummaryCard } from "@/components/organisms/http-summary-card"
+import { JobsTable } from "@/components/organisms/jobs-table"
 import { ProgramScopeForm } from "@/components/organisms/program-scope-form"
-import { SubdomainsTable } from "@/components/organisms/subdomains-table"
+import { useDataCounts } from "@/hooks/use-data-counts"
+import { useDataRows } from "@/hooks/use-data-rows"
 import { useDnsSummary } from "@/hooks/use-dns-summary"
+import { useHostSelection } from "@/hooks/use-host-selection"
 import { useHttpSummary } from "@/hooks/use-http-summary"
 import { useJobs } from "@/hooks/use-jobs"
 import { usePrograms } from "@/hooks/use-programs"
-import { useSubdomains } from "@/hooks/use-subdomains"
 import { formatDate } from "@/lib/format"
+import type { DataView } from "@/lib/types"
 
 const PAGE_SIZE = 50
+
+type TabId = "hosts" | "services" | "jobs"
+
+function StatItem({
+  label,
+  value,
+  sub,
+  onClick,
+}: {
+  label: string
+  value: string | number
+  sub: string
+  onClick?: () => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="border p-3 text-left transition-colors hover:bg-muted"
+      title={onClick ? `Open ${label}` : undefined}
+    >
+      <div className="text-[0.625rem] tracking-wide text-muted-foreground uppercase">
+        {label}
+      </div>
+      <div className="font-heading text-xl font-semibold">{value}</div>
+      <div className="text-[0.625rem] text-muted-foreground">{sub}</div>
+    </button>
+  )
+}
 
 export function ProgramDetail({ programId }: { programId: number }) {
   const {
@@ -46,55 +84,77 @@ export function ProgramDetail({ programId }: { programId: number }) {
     error: jobsError,
     reload: reloadJobs,
   } = useJobs({ programId, limit: 8 })
-  const [newOnly, setNewOnly] = useState(false)
-  const [offset, setOffset] = useState(0)
-  const [subdomainSearch, setSubdomainSearch] = useState("")
-  const subdomainsRef = useRef<HTMLElement>(null)
+  const pollInterval = hasActiveJobs ? 3000 : 15000
+
+  const [tab, setTab] = useState<TabId>("hosts")
+  const [scopeOpen, setScopeOpen] = useState(false)
+  const [hostSearch, setHostSearch] = useState("")
+  const [hostView, setHostView] = useState<DataView>("live")
+  const [hostsOffset, setHostsOffset] = useState(0)
+  const hostsRef = useRef<HTMLElement>(null)
+
   const {
-    subdomains,
-    loading: subdomainsLoading,
-    error: subdomainsError,
-    reload: reloadSubdomains,
-  } = useSubdomains({
+    rows: hostRows,
+    loading: hostsLoading,
+    error: hostsError,
+    reload: reloadHosts,
+  } = useDataRows({
     programId,
-    newOnly,
-    search: subdomainSearch,
+    view: hostView,
+    search: hostSearch,
     limit: PAGE_SIZE,
-    offset,
-    refreshInterval: hasActiveJobs ? 3000 : 15000,
+    offset: hostsOffset,
+    refreshInterval: pollInterval,
   })
+  const { counts, reload: reloadCounts } = useDataCounts({
+    programId,
+    search: hostSearch,
+    refreshInterval: pollInterval,
+  })
+  const { selectedRow, selectHost, closeHost } = useHostSelection(hostRows)
+
   const {
     summary: dnsSummary,
     loading: dnsLoading,
     error: dnsError,
     reload: reloadDnsSummary,
-  } = useDnsSummary(programId, hasActiveJobs ? 3000 : 15000)
+  } = useDnsSummary(programId, pollInterval)
   const {
     summary: httpSummary,
     loading: httpLoading,
     error: httpError,
     reload: reloadHttpSummary,
-  } = useHttpSummary(programId, hasActiveJobs ? 3000 : 15000)
+  } = useHttpSummary(programId, pollInterval)
 
   const program = programs.find((item) => item.id === programId)
 
   async function refreshAll() {
     await Promise.all([
       reloadJobs(true),
-      reloadSubdomains(true),
+      reloadHosts(true),
+      reloadCounts(),
       reloadDnsSummary(true),
       reloadHttpSummary(true),
     ])
   }
 
+  async function handleScopeUpdated() {
+    await reloadPrograms()
+    setScopeOpen(false)
+  }
+
+  function showHosts(view: DataView) {
+    setTab("hosts")
+    setHostView(view)
+    setHostsOffset(0)
+  }
+
   function findSubdomain(hostname: string) {
-    setSubdomainSearch(hostname)
-    setOffset(0)
+    setTab("hosts")
+    setHostSearch(hostname)
+    setHostsOffset(0)
     window.requestAnimationFrame(() => {
-      subdomainsRef.current?.scrollIntoView({
-        behavior: "smooth",
-        block: "start",
-      })
+      hostsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
     })
   }
 
@@ -125,6 +185,12 @@ export function ProgramDetail({ programId }: { programId: number }) {
     )
   }
 
+  const tabs: Array<{ id: TabId; label: string; count?: number | null }> = [
+    { id: "hosts", label: "Hosts", count: counts?.all ?? null },
+    { id: "services", label: "Services", count: httpSummary?.total ?? null },
+    { id: "jobs", label: "Jobs" },
+  ]
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -142,6 +208,14 @@ export function ProgramDetail({ programId }: { programId: number }) {
             <Button
               variant="outline"
               size="sm"
+              onClick={() => setScopeOpen(true)}
+            >
+              <SlidersHorizontalIcon />
+              Scope &amp; stages
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
               onClick={() => void refreshAll()}
             >
               <RefreshCwIcon />
@@ -151,103 +225,138 @@ export function ProgramDetail({ programId }: { programId: number }) {
         }
       />
 
-      <FormMessage message={jobsError ?? subdomainsError ?? dnsError ?? httpError} />
+      <FormMessage message={jobsError ?? hostsError ?? dnsError ?? httpError} />
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="space-y-8">
-          <section className="space-y-3">
-            <SectionHeader
-              title="Latest jobs"
-              description="The worker polls the API queue and posts results back here."
-            />
-            <JobsTable jobs={jobs} loading={jobsLoading} />
-          </section>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatItem
+          label="Hosts"
+          value={dnsLoading || !dnsSummary ? "—" : dnsSummary.total}
+          sub={dnsSummary ? `${dnsSummary.resolved} resolved` : " "}
+          onClick={() => showHosts("all")}
+        />
+        <StatItem
+          label="Live web"
+          value={httpLoading || !httpSummary ? "—" : httpSummary.live}
+          sub={httpSummary ? `${httpSummary.total} services` : " "}
+          onClick={() => showHosts("live")}
+        />
+        <StatItem
+          label="New services"
+          value={httpLoading || !httpSummary ? "—" : httpSummary.new}
+          sub={httpSummary ? `${httpSummary.changed} changed` : " "}
+          onClick={() => setTab("services")}
+        />
+        <StatItem
+          label="Pending"
+          value={dnsLoading || !dnsSummary ? "—" : dnsSummary.unchecked}
+          sub={dnsSummary ? `${dnsSummary.unresolved} no DNS record` : " "}
+          onClick={() => showHosts("pending")}
+        />
+      </div>
 
-          <section ref={subdomainsRef} className="space-y-3">
-            <SectionHeader
-              title="Subdomains"
-              description="Hostnames discovered for this program, newest first."
-              actions={
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative w-44">
-                    <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      type="search"
-                      value={subdomainSearch}
-                      onChange={(event) => {
-                        setSubdomainSearch(event.target.value)
-                        setOffset(0)
-                      }}
-                      placeholder="Filter hostnames"
-                      aria-label="Filter subdomains by hostname"
-                      className="h-7 pl-8"
-                    />
-                  </div>
-                  <Button
-                    variant={newOnly ? "default" : "outline"}
-                    size="sm"
-                    onClick={() => {
-                      setNewOnly((value) => !value)
-                      setOffset(0)
-                    }}
-                  >
-                    <SparklesIcon />
-                    New only
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void reloadSubdomains()}
-                    disabled={subdomainsLoading}
-                  >
-                    <RefreshCwIcon />
-                    Refresh
-                  </Button>
-                </div>
-              }
-            />
-            <SubdomainsTable
-              subdomains={subdomains}
-              loading={subdomainsLoading}
-              newOnly={newOnly}
-            />
-            <Pagination
-              offset={offset}
-              limit={PAGE_SIZE}
-              count={subdomains.length}
-              onPrevious={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
-              onNext={() => setOffset(offset + PAGE_SIZE)}
-            />
-          </section>
+      <div
+        className="flex flex-wrap items-center gap-2"
+        role="tablist"
+        aria-label="Program sections"
+      >
+        {tabs.map((item) => (
+          <Button
+            key={item.id}
+            size="sm"
+            variant={tab === item.id ? "default" : "outline"}
+            role="tab"
+            aria-selected={tab === item.id}
+            onClick={() => setTab(item.id)}
+          >
+            {item.label}
+            {item.count !== null && item.count !== undefined ? (
+              <span className="text-[0.625rem] opacity-70">{item.count}</span>
+            ) : null}
+          </Button>
+        ))}
+      </div>
 
-          <HttpServicesSection
-            programId={program.id}
-            refreshInterval={hasActiveJobs ? 3000 : 15000}
-            onFindSubdomain={findSubdomain}
+      {tab === "hosts" ? (
+        <section ref={hostsRef} className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-56">
+              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                value={hostSearch}
+                onChange={(event) => {
+                  setHostSearch(event.target.value)
+                  setHostsOffset(0)
+                }}
+                placeholder="Filter hostnames"
+                aria-label="Filter hostnames"
+                className="h-8 pl-8"
+              />
+            </div>
+            <ViewChips
+              value={hostView}
+              counts={counts}
+              onChange={(next) => {
+                setHostView(next)
+                setHostsOffset(0)
+              }}
+            />
+          </div>
+          <DataTable
+            rows={hostRows}
+            loading={hostsLoading}
+            filtered={hostSearch !== "" || hostView !== "all"}
+            showProgram={false}
+            onSelectHost={selectHost}
           />
-        </div>
+          <Pagination
+            offset={hostsOffset}
+            limit={PAGE_SIZE}
+            count={hostRows.length}
+            onPrevious={() =>
+              setHostsOffset(Math.max(0, hostsOffset - PAGE_SIZE))
+            }
+            onNext={() => setHostsOffset(hostsOffset + PAGE_SIZE)}
+          />
+        </section>
+      ) : null}
 
-        <div className="space-y-6">
+      {tab === "services" ? (
+        <HttpServicesSection
+          programId={program.id}
+          refreshInterval={pollInterval}
+          onFindSubdomain={findSubdomain}
+        />
+      ) : null}
+
+      {tab === "jobs" ? <JobsTable jobs={jobs} loading={jobsLoading} /> : null}
+
+      <Dialog open={scopeOpen} onOpenChange={setScopeOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Scope &amp; stages</DialogTitle>
+            <DialogDescription>
+              Domains define exactly what the worker is allowed to scan.
+              Enabled stages decide which queued jobs this program accepts.
+            </DialogDescription>
+          </DialogHeader>
           <ProgramScopeForm
             programId={program.id}
             scope={program.scope}
             enabledStages={program.enabled_stages}
-            onUpdated={reloadPrograms}
+            onUpdated={handleScopeUpdated}
           />
+        </DialogContent>
+      </Dialog>
 
-          <DnsSummaryCard
-            summary={dnsSummary}
-            loading={dnsLoading}
-            error={dnsError}
-          />
-
-          <HttpSummaryCard
-            summary={httpSummary}
-            loading={httpLoading}
-            error={httpError}
-          />
-        </div>
-      </div>
+      <HostDetailSheet
+        row={selectedRow}
+        onOpenChange={(open) => {
+          if (!open) {
+            closeHost()
+          }
+        }}
+      />
     </div>
   )
 }

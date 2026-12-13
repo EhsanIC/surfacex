@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, useSyncExternalStore } from "react"
 import { RefreshCwIcon, SearchIcon } from "lucide-react"
 
 import { Button } from "@/components/atoms/button"
@@ -9,14 +9,53 @@ import { Select } from "@/components/atoms/select"
 import { FormMessage } from "@/components/molecules/form-message"
 import { PageHeader } from "@/components/molecules/page-header"
 import { Pagination } from "@/components/molecules/pagination"
+import { ViewChips } from "@/components/molecules/view-chips"
 import { DataTable } from "@/components/organisms/data-table"
+import { HostDetailSheet } from "@/components/organisms/host-detail-sheet"
+import { useDataCounts } from "@/hooks/use-data-counts"
 import { useDataRows } from "@/hooks/use-data-rows"
+import { useHostSelection } from "@/hooks/use-host-selection"
 import { usePrograms } from "@/hooks/use-programs"
+import type { DataView } from "@/lib/types"
 
 const PAGE_SIZE = 50
+const VIEW_STORAGE_KEY = "surfacex-data-view"
 
-type DnsFilter = "all" | "resolved" | "unresolved"
-type HttpFilter = "all" | "with" | "without"
+function isDataView(value: string | null): value is DataView {
+  return value === "live" || value === "pending" || value === "all"
+}
+
+function subscribeView(onStoreChange: () => void) {
+  window.addEventListener("popstate", onStoreChange)
+  window.addEventListener("storage", onStoreChange)
+  return () => {
+    window.removeEventListener("popstate", onStoreChange)
+    window.removeEventListener("storage", onStoreChange)
+  }
+}
+
+function readStoredView(): DataView {
+  const fromUrl = new URLSearchParams(window.location.search).get("view")
+  if (isDataView(fromUrl)) {
+    return fromUrl
+  }
+  const stored = window.localStorage.getItem(VIEW_STORAGE_KEY)
+  return isDataView(stored) ? stored : "live"
+}
+
+function serverView(): DataView {
+  return "live"
+}
+
+function writeViewToUrl(view: DataView) {
+  const params = new URLSearchParams(window.location.search)
+  params.set("view", view)
+  window.history.replaceState(
+    null,
+    "",
+    `${window.location.pathname}?${params.toString()}`
+  )
+}
 
 export default function DataPage() {
   const {
@@ -26,8 +65,15 @@ export default function DataPage() {
   const [programId, setProgramId] = useState<number | null>(null)
   const [searchInput, setSearchInput] = useState("")
   const [search, setSearch] = useState("")
-  const [dnsFilter, setDnsFilter] = useState<DnsFilter>("all")
-  const [httpFilter, setHttpFilter] = useState<HttpFilter>("all")
+  // First-visit default is "live"; a ?view= param wins, then the remembered
+  // choice from local storage. User clicks set an override on top of that.
+  const storedView = useSyncExternalStore(
+    subscribeView,
+    readStoredView,
+    serverView
+  )
+  const [viewOverride, setViewOverride] = useState<DataView | null>(null)
+  const view = viewOverride ?? storedView
   const [offset, setOffset] = useState(0)
 
   // Typing should not fire one request per keystroke.
@@ -40,21 +86,30 @@ export default function DataPage() {
     return () => window.clearTimeout(timer)
   }, [searchInput])
 
+  function handleViewChange(next: DataView) {
+    setViewOverride(next)
+    setOffset(0)
+    window.localStorage.setItem(VIEW_STORAGE_KEY, next)
+    writeViewToUrl(next)
+  }
+
   const { rows, loading, error, reload } = useDataRows({
     programId,
-    resolved: dnsFilter === "all" ? null : dnsFilter === "resolved",
-    hasHttp: httpFilter === "all" ? null : httpFilter === "with",
+    view,
     search,
     limit: PAGE_SIZE,
     offset,
     refreshInterval: 15000,
   })
+  const { counts } = useDataCounts({
+    programId,
+    search,
+    refreshInterval: 15000,
+  })
+  const { selectedRow, selectHost, closeHost } = useHostSelection(rows)
 
   const filtered =
-    programId !== null ||
-    search !== "" ||
-    dnsFilter !== "all" ||
-    httpFilter !== "all"
+    programId !== null || search !== "" || view !== "all"
 
   return (
     <div className="space-y-6">
@@ -109,39 +164,16 @@ export default function DataPage() {
               ))}
             </Select>
           </div>
-          <div className="w-36">
-            <Select
-              value={dnsFilter}
-              onChange={(event) => {
-                setDnsFilter(event.target.value as DnsFilter)
-                setOffset(0)
-              }}
-              aria-label="Filter by DNS state"
-              className="h-8"
-            >
-              <option value="all">All DNS</option>
-              <option value="resolved">Resolved</option>
-              <option value="unresolved">Unresolved</option>
-            </Select>
-          </div>
-          <div className="w-40">
-            <Select
-              value={httpFilter}
-              onChange={(event) => {
-                setHttpFilter(event.target.value as HttpFilter)
-                setOffset(0)
-              }}
-              aria-label="Filter by web service state"
-              className="h-8"
-            >
-              <option value="all">All web data</option>
-              <option value="with">Has web service</option>
-              <option value="without">No web service</option>
-            </Select>
-          </div>
         </div>
 
-        <DataTable rows={rows} loading={loading} filtered={filtered} />
+        <ViewChips value={view} onChange={handleViewChange} counts={counts} />
+
+        <DataTable
+          rows={rows}
+          loading={loading}
+          filtered={filtered}
+          onSelectHost={selectHost}
+        />
         <Pagination
           offset={offset}
           limit={PAGE_SIZE}
@@ -150,6 +182,15 @@ export default function DataPage() {
           onNext={() => setOffset(offset + PAGE_SIZE)}
         />
       </div>
+
+      <HostDetailSheet
+        row={selectedRow}
+        onOpenChange={(open) => {
+          if (!open) {
+            closeHost()
+          }
+        }}
+      />
     </div>
   )
 }

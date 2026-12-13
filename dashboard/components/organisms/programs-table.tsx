@@ -47,6 +47,7 @@ export function ProgramsTable({ programs, loading }: ProgramsTableProps) {
           <TableHead>Program</TableHead>
           <TableHead>Scope</TableHead>
           <TableHead>Stages</TableHead>
+          <TableHead>Hosts</TableHead>
           <TableHead>Created</TableHead>
           <TableHead className="text-right">Results</TableHead>
         </TableRow>
@@ -70,6 +71,14 @@ export function ProgramsTable({ programs, loading }: ProgramsTableProps) {
             </TableCell>
             <TableCell>
               <TagList values={program.enabled_stages} limit={2} />
+            </TableCell>
+            <TableCell>
+              <div className="text-xs font-medium">
+                {program.hosts_count ?? 0}
+              </div>
+              <div className="text-[0.625rem] text-muted-foreground">
+                {program.live_count ?? 0} live
+              </div>
             </TableCell>
             <TableCell className="whitespace-nowrap text-muted-foreground">
               {formatDate(program.created_at)}

@@ -356,9 +356,29 @@ export function QueueBoard({
     )
   )
 
-  const readyJobs = selectedRows.reduce(
-    (count, row) => count + readyStagesFor(row.program, jobs, row.domain).length,
-    0
+  const hasActiveJobForDomain = (programId: number, domain: string) =>
+    jobs.some(
+      (job) =>
+        job.program_id === programId &&
+        job.domain === domain &&
+        (job.status === "pending" || job.status === "running")
+    )
+
+  // Domains an "All" run can start on: at least one enabled stage and no
+  // active job yet (the API rejects chained runs on busy domains).
+  const chainReadyCount = selectedRows.filter(
+    (row) =>
+      enabledStagesFor(row.program).length > 0 &&
+      !hasActiveJobForDomain(row.program.id, row.domain)
+  ).length
+
+  const runningSelected = selectedRows.some((row) =>
+    jobs.some(
+      (job) =>
+        job.program_id === row.program.id &&
+        job.domain === row.domain &&
+        job.status === "running"
+    )
   )
 
   // Stages that at least one program enables, so the per-stage buttons grow
@@ -677,6 +697,107 @@ export function QueueBoard({
     }
   }
 
+  // "All" sends one chained request per domain: the API stores the first
+  // enabled stage as the job and queues each following stage only when the
+  // previous one completes successfully. Domains with any active job are
+  // skipped (the API also rejects them with 409).
+  async function queueChainedRows(rows: QueueRow[]) {
+    if (inFlight.current) {
+      return
+    }
+
+    const planned = rows
+      .map((row) => ({ row, stages: enabledStagesFor(row.program) }))
+      .filter((item) => item.stages.length > 0)
+
+    if (planned.length === 0) {
+      return
+    }
+
+    inFlight.current = true
+    setBusy(true)
+    setBusyKey(null)
+
+    let queued = 0
+    let skipped = 0
+    let failed = 0
+    const errors: string[] = []
+    const warnings: string[] = []
+    const completedKeys: string[] = []
+
+    await mapWithConcurrency(planned, 5, async ({ row, stages }) => {
+      if (hasActiveJobForDomain(row.program.id, row.domain)) {
+        skipped += 1
+        warnings.push(`${row.domain}: already has an active job, skipped.`)
+        return
+      }
+
+      try {
+        const job = await apiFetch<Job>("/jobs", {
+          method: "POST",
+          body: JSON.stringify({
+            program_id: row.program.id,
+            domain: row.domain,
+            stages,
+          }),
+        })
+        if (job.warning) {
+          warnings.push(`${row.domain}: ${job.warning}`)
+        }
+        queued += 1
+        completedKeys.push(row.key)
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.status === 409) {
+          skipped += 1
+          warnings.push(`${row.domain}: already has an active job, skipped.`)
+        } else {
+          failed += 1
+          errors.push(`${row.domain}: ${errorMessage(cause)}`)
+        }
+      }
+    })
+
+    setSelected((current) => {
+      const next = new Set(current)
+      for (const key of completedKeys) {
+        next.delete(key)
+      }
+      return next
+    })
+
+    const parts: string[] = []
+    if (queued > 0) {
+      parts.push(`Queued ${queued} chained run${queued === 1 ? "" : "s"}.`)
+    }
+    if (skipped > 0) {
+      parts.push(`${skipped} skipped (active job).`)
+    }
+    if (failed > 0) {
+      parts.push(`${failed} failed.`)
+    }
+    if (errors.length > 0) {
+      parts.push(errors.slice(0, 2).join(" "))
+    }
+    const message =
+      parts.length > 0 ? parts.join(" ") : "No chained runs were queued."
+    if (failed > 0) {
+      toast.error(message)
+    } else {
+      toast.success(message)
+    }
+    if (warnings.length > 0) {
+      toast.warning(warnings.slice(0, 2).join(" "))
+    }
+
+    try {
+      await onChanged()
+    } finally {
+      inFlight.current = false
+      setBusy(false)
+      setBusyKey(null)
+    }
+  }
+
   return (
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
       <div className="space-y-4">
@@ -862,13 +983,14 @@ export function QueueBoard({
       >
         <div className="space-y-1">
           <h2 className="font-heading text-sm font-semibold">
-            {selectedRows.length} selected, {readyJobs} job
-            {readyJobs === 1 ? "" : "s"} ready
+            {selectedRows.length} selected, {chainReadyCount} chain
+            {chainReadyCount === 1 ? "" : "s"} ready
           </h2>
           <p className="text-xs text-muted-foreground">
-            Each stage runs as its own job per domain. Discovery is queued
-            first so later stages see the new hosts. Domains with an active job
-            are skipped.
+            All runs a domain’s enabled stages in order as one chain: each
+            next stage is queued only when the previous one completes
+            successfully. Domains with a job already running or queued are
+            skipped.
           </p>
         </div>
 
@@ -989,19 +1111,14 @@ export function QueueBoard({
           <Button
             className="w-full"
             size="lg"
-            onClick={() =>
-              void queueRows(
-                selectedRows,
-                (row) => readyStagesFor(row.program, jobs, row.domain),
-                null
-              )
-            }
-            disabled={busy || cancelling || readyJobs === 0}
+            onClick={() => void queueChainedRows(selectedRows)}
+            disabled={busy || cancelling || chainReadyCount === 0}
+            title="Run all enabled stages in order: Discovery, then DNS, then HTTP"
           >
             {busy && busyKey === null ? <Spinner /> : null}
             {busy && busyKey === null
               ? "Queueing…"
-              : `Queue ${readyJobs} job${readyJobs === 1 ? "" : "s"}`}
+              : `All stages (chained)${chainReadyCount > 0 ? ` (${chainReadyCount})` : ""}`}
           </Button>
           <div className="grid grid-cols-3 gap-2">
             {knownStages.map((stage) => {
@@ -1030,6 +1147,12 @@ export function QueueBoard({
               )
             })}
           </div>
+          {runningSelected ? (
+            <p className="text-[0.625rem] text-muted-foreground">
+              Running jobs can’t be cancelled — cancel the next pending stage
+              instead.
+            </p>
+          ) : null}
           <Button
             className="w-full"
             size="lg"

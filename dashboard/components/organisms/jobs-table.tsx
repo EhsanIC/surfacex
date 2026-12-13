@@ -104,6 +104,11 @@ export function JobsTable({ jobs, loading, onRemoved }: JobsTableProps) {
               <TableCell className="font-mono text-xs">{job.domain}</TableCell>
               <TableCell className="whitespace-nowrap">
                 {job.stages.join(", ") || "—"}
+                {job.remaining_stages?.length > 0 ? (
+                  <div className="text-[0.625rem] text-muted-foreground">
+                    next: {job.remaining_stages.join(", ")}
+                  </div>
+                ) : null}
               </TableCell>
               <TableCell>
                 <StatusBadge status={job.status} />

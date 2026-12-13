@@ -18,6 +18,7 @@ export type Job = {
   program_name: string
   domain: string
   stages: string[]
+  remaining_stages: string[]
   status: JobStatus
   found: number | null
   new: number | null

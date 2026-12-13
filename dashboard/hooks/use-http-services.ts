@@ -110,6 +110,9 @@ export function useHttpServices({
     }
 
     const timer = window.setInterval(() => {
+      if (document.hidden) {
+        return
+      }
       void load(true, true)
     }, refreshInterval)
 

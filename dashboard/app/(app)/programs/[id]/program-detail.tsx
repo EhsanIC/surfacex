@@ -25,7 +25,7 @@ import { PageHeader } from "@/components/molecules/page-header"
 import { Pagination } from "@/components/molecules/pagination"
 import { ViewChips } from "@/components/molecules/view-chips"
 import { DataTable } from "@/components/organisms/data-table"
-import { HostDetailSheet } from "@/components/organisms/host-detail-sheet"
+import { HostDetailDialog } from "@/components/organisms/host-detail-dialog"
 import { HttpServicesSection } from "@/components/organisms/http-services-section"
 import { JobsTable } from "@/components/organisms/jobs-table"
 import { ProgramScopeForm } from "@/components/organisms/program-scope-form"
@@ -109,9 +109,16 @@ export function ProgramDetail({ programId }: { programId: number }) {
   const { counts, reload: reloadCounts } = useDataCounts({
     programId,
     search: hostSearch,
-    refreshInterval: pollInterval,
   })
-  const { selectedRow, selectHost, closeHost } = useHostSelection(hostRows)
+  const {
+    selectedRow,
+    selectHost,
+    closeHost,
+    canPrevious,
+    canNext,
+    selectPrevious,
+    selectNext,
+  } = useHostSelection(hostRows)
 
   const {
     summary: dnsSummary,
@@ -349,13 +356,17 @@ export function ProgramDetail({ programId }: { programId: number }) {
         </DialogContent>
       </Dialog>
 
-      <HostDetailSheet
+      <HostDetailDialog
         row={selectedRow}
         onOpenChange={(open) => {
           if (!open) {
             closeHost()
           }
         }}
+        canPrevious={canPrevious}
+        canNext={canNext}
+        onPrevious={selectPrevious}
+        onNext={selectNext}
       />
     </div>
   )

@@ -72,6 +72,9 @@ export function useSubdomains({
     }
 
     const timer = window.setInterval(() => {
+      if (document.hidden) {
+        return
+      }
       void load(true, true)
     }, refreshInterval)
 

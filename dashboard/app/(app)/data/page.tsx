@@ -11,7 +11,7 @@ import { PageHeader } from "@/components/molecules/page-header"
 import { Pagination } from "@/components/molecules/pagination"
 import { ViewChips } from "@/components/molecules/view-chips"
 import { DataTable } from "@/components/organisms/data-table"
-import { HostDetailSheet } from "@/components/organisms/host-detail-sheet"
+import { HostDetailDialog } from "@/components/organisms/host-detail-dialog"
 import { useDataCounts } from "@/hooks/use-data-counts"
 import { useDataRows } from "@/hooks/use-data-rows"
 import { useHostSelection } from "@/hooks/use-host-selection"
@@ -99,14 +99,21 @@ export default function DataPage() {
     search,
     limit: PAGE_SIZE,
     offset,
-    refreshInterval: 15000,
+    refreshInterval: 60000,
   })
-  const { counts } = useDataCounts({
+  const { counts, reload: reloadCounts } = useDataCounts({
     programId,
     search,
-    refreshInterval: 15000,
   })
-  const { selectedRow, selectHost, closeHost } = useHostSelection(rows)
+  const {
+    selectedRow,
+    selectHost,
+    closeHost,
+    canPrevious,
+    canNext,
+    selectPrevious,
+    selectNext,
+  } = useHostSelection(rows)
 
   const filtered =
     programId !== null || search !== "" || view !== "all"
@@ -120,7 +127,10 @@ export default function DataPage() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => void reload()}
+            onClick={() => {
+              void reload()
+              void reloadCounts()
+            }}
             disabled={loading}
           >
             <RefreshCwIcon />
@@ -183,13 +193,17 @@ export default function DataPage() {
         />
       </div>
 
-      <HostDetailSheet
+      <HostDetailDialog
         row={selectedRow}
         onOpenChange={(open) => {
           if (!open) {
             closeHost()
           }
         }}
+        canPrevious={canPrevious}
+        canNext={canNext}
+        onPrevious={selectPrevious}
+        onNext={selectNext}
       />
     </div>
   )

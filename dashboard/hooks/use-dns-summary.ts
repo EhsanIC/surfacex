@@ -45,6 +45,9 @@ export function useDnsSummary(programId: number, refreshInterval?: number) {
     }
 
     const timer = window.setInterval(() => {
+      if (document.hidden) {
+        return
+      }
       void load(true, true)
     }, refreshInterval)
 

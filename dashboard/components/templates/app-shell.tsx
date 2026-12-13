@@ -52,7 +52,7 @@ const navigationGroups = [
     ],
   },
   {
-    label: "Workspace",
+    label: "Scans",
     items: [
       { href: "/queue", label: "Queue", icon: ListPlusIcon },
       { href: "/jobs", label: "Jobs", icon: ListChecksIcon },

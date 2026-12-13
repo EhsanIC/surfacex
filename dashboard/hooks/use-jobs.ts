@@ -59,6 +59,9 @@ export function useJobs({ programId, limit = 50 }: UseJobsOptions = {}) {
     }
 
     const timer = window.setInterval(() => {
+      if (document.hidden) {
+        return
+      }
       // Polling must see new rows, so it bypasses the cache.
       void load(true, true)
     }, 4000)

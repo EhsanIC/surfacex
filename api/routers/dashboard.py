@@ -200,14 +200,18 @@ DATA_KEYS = [
     "http",
 ]
 
-# "Live web" keeps freshly discovered hosts visible: a hostname with a stored
-# web service, or one DNS has not checked yet (pending). Checked hosts with no
-# service (unresolved, or resolved-but-no-web) are one click away under "all".
+# "Live web" is strict: at least one stored HTTP service is currently
+# answering (not stale — stale means the last 3 HTTP checks failed). Pending
+# (never DNS-checked) is its own view, never counted as live.
 HAS_HTTP_SQL = (
     "EXISTS (SELECT 1 FROM http_services x "
     "WHERE x.program_id = s.program_id AND x.hostname = s.hostname)"
 )
-LIVE_SQL = f"(s.dns_checked_at IS NULL OR {HAS_HTTP_SQL})"
+LIVE_SQL = (
+    "EXISTS (SELECT 1 FROM http_services x "
+    "WHERE x.program_id = s.program_id AND x.hostname = s.hostname "
+    "AND NOT x.stale)"
+)
 PENDING_SQL = "s.dns_checked_at IS NULL"
 
 
@@ -256,7 +260,8 @@ def list_programs() -> list[dict]:
                       JOIN http_services h
                         ON h.program_id = s.program_id
                        AND h.hostname = s.hostname
-                     WHERE s.program_id = programs.id) AS live_count
+                     WHERE s.program_id = programs.id
+                       AND NOT h.stale) AS live_count
             FROM programs
             ORDER BY id
             """
@@ -598,7 +603,7 @@ def list_data(
         default=None,
         pattern="^(live|pending|all)$",
         description=(
-            "Named view: live (web service or pending), pending "
+            "Named view: live (a non-stale HTTP service answered), pending "
             "(never DNS-checked) or all. Takes precedence over "
             "resolved/has_http"
         ),

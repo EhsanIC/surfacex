@@ -76,5 +76,35 @@ export function useHostSelection(rows: DataRow[]) {
     writeHostIdToUrl(null)
   }, [])
 
-  return { selectedRow, selectHost, closeHost }
+  const currentIndex =
+    hostId === null ? -1 : rows.findIndex((row) => row.id === hostId)
+
+  const selectAdjacent = useCallback(
+    (delta: number) => {
+      if (currentIndex < 0) {
+        return
+      }
+      const target = rows[currentIndex + delta]
+      if (target) {
+        selectHost(target)
+      }
+    },
+    [currentIndex, rows, selectHost]
+  )
+
+  const selectPrevious = useCallback(
+    () => selectAdjacent(-1),
+    [selectAdjacent]
+  )
+  const selectNext = useCallback(() => selectAdjacent(1), [selectAdjacent])
+
+  return {
+    selectedRow,
+    selectHost,
+    closeHost,
+    canPrevious: currentIndex > 0,
+    canNext: currentIndex >= 0 && currentIndex < rows.length - 1,
+    selectPrevious,
+    selectNext,
+  }
 }

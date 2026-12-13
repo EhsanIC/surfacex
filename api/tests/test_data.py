@@ -188,24 +188,24 @@ def test_data_view_filter_and_counts(db, admin):
     )
     add_subdomain(db, program_id, "mail.example.com")
     add_subdomain(db, program_id, "dead.example.com", resolved=False)
+    # Answered once, but stale now: not live web anymore.
+    add_subdomain(db, program_id, "stale.example.com")
+    add_service(db, program_id, "stale.example.com", 443, stale=True)
 
     live = admin.get("/data?view=live").json()
-    assert [row["hostname"] for row in live] == [
-        "live.example.com",
-        "pending.example.com",
-    ]
+    assert [row["hostname"] for row in live] == ["live.example.com"]
 
     pending = admin.get("/data?view=pending").json()
     assert [row["hostname"] for row in pending] == ["pending.example.com"]
 
     everything = admin.get("/data?view=all").json()
-    assert len(everything) == 4
+    assert len(everything) == 5
 
     counts = admin.get("/data/counts").json()
-    assert counts == {"all": 4, "live": 2, "pending": 1}
+    assert counts == {"all": 5, "live": 1, "pending": 1}
 
     scoped = admin.get("/data/counts?search=pending").json()
-    assert scoped == {"all": 1, "live": 1, "pending": 1}
+    assert scoped == {"all": 1, "live": 0, "pending": 1}
 
 
 def test_data_filter_by_id(db, admin):

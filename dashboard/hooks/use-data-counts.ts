@@ -9,13 +9,11 @@ import type { DataCounts } from "@/lib/types"
 type UseDataCountsOptions = {
   programId?: number | null
   search?: string
-  refreshInterval?: number
 }
 
 export function useDataCounts({
   programId = null,
   search = "",
-  refreshInterval,
 }: UseDataCountsOptions) {
   const [counts, setCounts] = useState<DataCounts | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -46,16 +44,6 @@ export function useDataCounts({
   useEffect(() => {
     void load()
   }, [load])
-
-  useEffect(() => {
-    if (!refreshInterval) {
-      return
-    }
-    const timer = window.setInterval(() => {
-      void load(true)
-    }, refreshInterval)
-    return () => window.clearInterval(timer)
-  }, [load, refreshInterval])
 
   const reload = useCallback(() => load(true), [load])
 

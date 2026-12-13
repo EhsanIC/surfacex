@@ -158,12 +158,14 @@ export function DataTable({ rows, loading, filtered }: DataTableProps) {
                 </div>
               </TableCell>
               <TableCell>
-                <DnsBadge row={row} />
-                <div className="mt-1 font-mono text-[0.625rem] break-all text-muted-foreground">
-                  {formatIps(row.ips)}
+                <div className="flex flex-wrap items-center gap-2">
+                  <DnsBadge row={row} />
+                  <span className="font-mono text-[0.625rem] break-all text-muted-foreground">
+                    {formatIps(row.ips)}
+                  </span>
                 </div>
                 {row.cname ? (
-                  <div className="font-mono text-[0.625rem] break-all text-muted-foreground">
+                  <div className="mt-1 font-mono text-[0.625rem] break-all text-muted-foreground">
                     CNAME {row.cname}
                   </div>
                 ) : null}

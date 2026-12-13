@@ -12,10 +12,9 @@ import { Input } from "@/components/atoms/input"
 import { Skeleton } from "@/components/atoms/skeleton"
 import { Spinner } from "@/components/atoms/spinner"
 import { EmptyState } from "@/components/molecules/empty-state"
-import { StatusBadge } from "@/components/molecules/status-badge"
 import { ApiError, apiFetch, errorMessage } from "@/lib/api"
-import { formatRelativeTime } from "@/lib/format"
-import type { Job, JobStage, Program } from "@/lib/types"
+import { formatDate, formatRelativeTime } from "@/lib/format"
+import type { Job, JobStage, JobStatus, Program } from "@/lib/types"
 
 type QueueRow = {
   key: string
@@ -115,43 +114,110 @@ function lastDoneJobFor(
   )
 }
 
-function hintFor(
-  stages: JobStage[],
-  lastDiscovery: Job | undefined,
-  lastDns: Job | undefined,
-  lastHttp: Job | undefined
-): string {
-  const parts: string[] = []
-  if (stages.includes("subdomains")) {
-    parts.push(
-      lastDiscovery
-        ? `Last discovery ${formatRelativeTime(
-            lastDiscovery.finished_at ?? lastDiscovery.created_at
-          )}`
-        : "Discovery not run yet"
-    )
-  }
-  if (stages.includes("dns")) {
-    parts.push(
-      lastDns
-        ? `Last DNS ${formatRelativeTime(
-            lastDns.finished_at ?? lastDns.created_at
-          )}`
-        : "DNS not checked yet"
-    )
-  }
-  if (stages.includes("http")) {
-    parts.push(
-      lastHttp
-        ? `Last HTTP ${formatRelativeTime(
-            lastHttp.finished_at ?? lastHttp.created_at
-          )}`
-        : "HTTP not checked yet"
-    )
-  }
-  return parts.length > 0
-    ? parts.join(" · ")
-    : "No stage enabled for this program"
+function lastJobFor(
+  jobs: Job[],
+  programId: number,
+  domain: string,
+  stage: JobStage
+): Job | undefined {
+  // Job lists arrive newest first, so the first match is the latest attempt.
+  return jobs.find(
+    (job) =>
+      job.program_id === programId &&
+      job.domain === domain &&
+      job.stages.includes(stage)
+  )
+}
+
+type StageState = JobStatus | "never"
+
+type StageSummary = {
+  stage: JobStage
+  state: StageState
+  at: string | null
+}
+
+const STAGE_STATUS_LABELS: Record<StageState, string> = {
+  pending: "Queued",
+  running: "Running",
+  done: "Done",
+  failed: "Failed",
+  never: "Never run",
+}
+
+const STAGE_STATUS_DOT: Record<StageState, string> = {
+  pending: "bg-muted-foreground/40",
+  running: "bg-amber-500",
+  done: "bg-emerald-500",
+  failed: "bg-destructive",
+  never: "border border-muted-foreground/50 bg-transparent",
+}
+
+function stageSummaries(
+  program: Program,
+  jobs: Job[],
+  domain: string
+): StageSummary[] {
+  return enabledStagesFor(program).map((stage) => {
+    const active = activeJobFor(jobs, program.id, domain, stage)
+    const latest = lastJobFor(jobs, program.id, domain, stage)
+    const state = active?.status ?? latest?.status ?? "never"
+
+    // An active job has no meaningful finish time yet, so its chip shows the
+    // state word instead of a timestamp.
+    const at =
+      state === "pending" || state === "running"
+        ? null
+        : (latest?.finished_at ?? latest?.created_at ?? null)
+
+    return { stage, state, at }
+  })
+}
+
+function StageStatusChip({ summary }: { summary: StageSummary }) {
+  const { stage, state, at } = summary
+  const time =
+    state === "pending"
+      ? "queued"
+      : state === "running"
+        ? "running"
+        : state === "failed"
+          ? "failed"
+          : state === "never"
+            ? "never"
+            : formatRelativeTime(at)
+  const detail =
+    state === "pending" || state === "running" || state === "never"
+      ? `${STAGE_STATUS_LABELS[state]}`
+      : `${STAGE_STATUS_LABELS[state]} ${formatRelativeTime(at)}`
+
+  return (
+    <span
+      title={`${STAGE_LABELS[stage]}: ${detail}${
+        at ? ` (${formatDate(at)})` : ""
+      }`}
+      suppressHydrationWarning
+      className="inline-flex max-w-full items-center gap-1.5 border bg-muted/30 px-2 py-0.5 text-[0.625rem] leading-4 whitespace-nowrap"
+    >
+      <span
+        aria-hidden
+        className={cn(
+          "size-1.5 shrink-0 rounded-full",
+          STAGE_STATUS_DOT[state],
+          state === "running" && "animate-pulse"
+        )}
+      />
+      <span className="font-medium">{STAGE_LABELS[stage]}</span>
+      <span
+        className={cn(
+          "truncate text-muted-foreground",
+          state === "failed" && "text-destructive"
+        )}
+      >
+        {time}
+      </span>
+    </span>
+  )
 }
 
 async function mapWithConcurrency<T>(
@@ -690,40 +756,12 @@ export function QueueBoard({
                   {domains.map((domain) => {
                     const key = rowKey(program.id, domain)
                     const isSelected = selected.has(key)
-                    const stages = enabledStagesFor(program)
-                    const active = stages
-                      .map((stage) => ({
-                        stage,
-                        job: activeJobFor(
-                          jobs,
-                          program.id,
-                          domain,
-                          stage
-                        ),
-                      }))
-                      .filter(
-                        (
-                          item
-                        ): item is { stage: JobStage; job: Job } =>
-                          Boolean(item.job)
-                      )
-                    const lastDiscovery = lastDoneJobFor(
-                      jobs,
-                      program.id,
-                      domain,
-                      "subdomains"
+                    const summary = stageSummaries(program, jobs, domain)
+                    const running = summary.filter(
+                      (item) => item.state === "running"
                     )
-                    const lastDns = lastDoneJobFor(
-                      jobs,
-                      program.id,
-                      domain,
-                      "dns"
-                    )
-                    const lastHttp = lastDoneJobFor(
-                      jobs,
-                      program.id,
-                      domain,
-                      "http"
+                    const queued = summary.filter(
+                      (item) => item.state === "pending"
                     )
                     const canSelect =
                       isSelectableRow(program, jobs, domain)
@@ -736,7 +774,7 @@ export function QueueBoard({
                           toggleRow(key, !isSelected)
                         }}
                         className={cn(
-                          "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 border-t px-4 py-2.5 transition-colors hover:bg-muted/20 md:min-h-[52px] md:grid-cols-[auto_minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,auto)] md:gap-4 md:py-0",
+                          "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 border-t px-4 py-2.5 transition-colors hover:bg-muted/20 md:min-h-[56px] md:grid-cols-[auto_minmax(0,1fr)_minmax(0,1.4fr)_auto] md:items-center md:gap-4 md:py-2",
                           canSelect && !busy ? "cursor-pointer" : "cursor-default",
                           isSelected &&
                             "bg-primary/5 hover:bg-primary/10"
@@ -749,44 +787,52 @@ export function QueueBoard({
                           }
                           disabled={!canSelect || busy}
                           label={`Select ${domain}`}
-                          className="row-span-2 md:row-span-1"
+                          className="row-span-2 mt-0.5 md:row-span-1 md:mt-0"
                         />
 
-                        <div className="min-w-0">
-                          <span className="block text-sm font-semibold break-words">
-                            {domain}
-                          </span>
-                        </div>
-
-                        <p
-                          suppressHydrationWarning
-                          className="col-start-2 row-start-2 min-w-0 truncate text-xs text-muted-foreground md:col-auto md:row-auto"
+                        <span
+                          className="min-w-0 truncate text-sm font-semibold"
+                          title={domain}
                         >
-                          {hintFor(stages, lastDiscovery, lastDns, lastHttp)}
-                        </p>
+                          {domain}
+                        </span>
 
-                        <div className="col-start-3 row-start-1 flex flex-col items-end gap-0.5 text-right md:col-auto md:row-auto md:items-start md:text-left">
-                          {active.length === 0 ? (
-                            stages.length === 0 ? (
-                              <span className="text-xs text-muted-foreground">
-                                No stage
-                              </span>
-                            ) : (
-                              <Badge variant="muted">Idle</Badge>
-                            )
+                        {/* Per-stage state and last run live in their own row
+                            so more detail can be added without crowding the
+                            domain name or wrapping into the status column. */}
+                        <div className="col-start-2 row-start-2 flex min-w-0 flex-wrap items-center gap-1 md:col-auto md:row-auto">
+                          {summary.length === 0 ? (
+                            <Badge variant="muted">No stage enabled</Badge>
                           ) : (
-                            active.map(({ stage, job }) => (
-                              <span
-                                key={stage}
-                                className="inline-flex items-center gap-1.5"
-                              >
-                                <StatusBadge status={job.status} />
-                                <span className="text-[0.625rem] text-muted-foreground">
-                                  {STAGE_LABELS[stage]}
-                                </span>
-                              </span>
+                            summary.map((item) => (
+                              <StageStatusChip
+                                key={item.stage}
+                                summary={item}
+                              />
                             ))
                           )}
+                        </div>
+
+                        <div className="col-start-3 row-start-1 flex flex-wrap items-center justify-end gap-1 md:col-auto md:row-auto md:justify-start">
+                          {running.length > 0 ? (
+                            <Badge variant="warning">
+                              {running.length === 1
+                                ? `Running ${STAGE_LABELS[running[0].stage]}`
+                                : `Running ${running.length}`}
+                            </Badge>
+                          ) : null}
+                          {queued.length > 0 ? (
+                            <Badge variant="muted">
+                              {queued.length === 1
+                                ? `Queued ${STAGE_LABELS[queued[0].stage]}`
+                                : `Queued ${queued.length}`}
+                            </Badge>
+                          ) : null}
+                          {summary.length > 0 &&
+                          running.length === 0 &&
+                          queued.length === 0 ? (
+                            <Badge variant="outline">Idle</Badge>
+                          ) : null}
                         </div>
                       </div>
                     )
@@ -846,7 +892,7 @@ export function QueueBoard({
               return (
                 <div
                   key={row.key}
-                  className="flex items-center justify-between gap-3 border-t py-2 first:border-t-0 first:pt-0"
+                  className="flex items-start justify-between gap-3 border-t py-2 first:border-t-0 first:pt-0"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-xs font-medium">
@@ -856,7 +902,7 @@ export function QueueBoard({
                       {row.program.name}
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className="flex max-w-[60%] shrink-0 flex-wrap items-center justify-end gap-1">
                     {ready.map((stage) => {
                       const stageKey = `${row.key}:${stage}`
                       return (

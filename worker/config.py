@@ -44,6 +44,18 @@ def _float(name: str, default: float) -> float:
         sys.exit(f"{name} must be a number, got {raw!r}")
 
 
+def _bool(name: str, default: bool) -> bool:
+    """A boolean setting: true/false, yes/no, 1/0."""
+    raw = setting(name).lower()
+    if not raw:
+        return default
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    sys.exit(f"{name} must be true or false, got {raw!r}")
+
+
 def _path(name: str, default: str) -> str:
     """A filesystem path, resolved relative to the worker directory."""
     raw = setting(name, default)
@@ -119,6 +131,12 @@ class Settings:
         # Python's httpx package installs its own `httpx` command, so a bare
         # name can resolve to the wrong tool. Set HTTPX_BIN to the full path.
         self.httpx_bin = setting("HTTPX_BIN", "httpx")
+        # Global kill switch: when false, HTTP jobs fail with a clear message
+        # instead of probing anything.
+        self.httpx_enabled = _bool("HTTPX_ENABLED", True)
+        # Minimum ProjectDiscovery httpx version. Flags and JSON field names
+        # shift between releases, so a too-old binary is refused loudly.
+        self.httpx_min_version = setting("HTTPX_MIN_VERSION", "1.6.0")
         self.httpx_ports = _ports("HTTPX_PORTS", "80,443")
         self.httpx_threads = _int("HTTPX_THREADS", 50)
         self.httpx_rate_limit = _int("HTTPX_RATE_LIMIT", 150)
@@ -128,6 +146,12 @@ class Settings:
         self.httpx_max_runtime = _float("HTTPX_MAX_RUNTIME_SECONDS", 1800.0)
         # A generous cap for the largest known domain (about 3,200 hosts).
         self.httpx_max_hosts = _int("HTTPX_MAX_HOSTS", 5000)
+        # Only same-host redirects are followed, so the run never leaves scope.
+        self.httpx_max_redirects = _int("HTTPX_MAX_REDIRECTS", 5)
+        # Read at most this much of a body; hashing and tech detection use it.
+        self.httpx_response_read_bytes = _int(
+            "HTTPX_RESPONSE_READ_BYTES", 65536
+        )
         self.api_timeout = _float("API_TIMEOUT_SECONDS", 30.0)
         self.retry_attempts = _int("RETRY_ATTEMPTS", 3)
         self.retry_max_seconds = _float("RETRY_MAX_SECONDS", 30.0)
@@ -180,6 +204,12 @@ class Settings:
             sys.exit("HTTPX_MAX_RUNTIME_SECONDS must be greater than 0")
         if self.httpx_max_hosts < 1:
             sys.exit("HTTPX_MAX_HOSTS must be at least 1")
+        if self.httpx_max_redirects < 0:
+            sys.exit("HTTPX_MAX_REDIRECTS must be 0 or more")
+        if self.httpx_response_read_bytes < 1:
+            sys.exit("HTTPX_RESPONSE_READ_BYTES must be at least 1")
+        if not self.httpx_min_version.strip():
+            sys.exit("HTTPX_MIN_VERSION must name a version")
         if not Path(self.dnsx_resolvers).is_file():
             sys.exit(
                 f"DNSX_RESOLVERS_FILE not found: {self.dnsx_resolvers}"

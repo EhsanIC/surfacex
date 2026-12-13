@@ -4,6 +4,8 @@ from stages.http import run
 
 
 class FakeRunner:
+    ports = [80, 443]
+
     def __init__(self, result=None, error=None):
         self.result = result
         self.error = error
@@ -60,7 +62,10 @@ class TestHttpStage:
         assert payload["http"][0]["final_url"] == "https://api.example.com/"
         raw = payload["raw"]["http"]
         assert raw["status"] == "ok"
+        assert raw["completed"] is True
+        assert raw["ports"] == [80, 443]
         assert raw["checked"] == 2
+        assert raw["checked_hostnames"] == ["api.example.com", "www.example.com"]
         assert raw["responded"] == 2
         assert raw["no_response"] == 0
 
@@ -82,6 +87,7 @@ class TestHttpStage:
 
         assert payload["http"] == []
         assert payload["raw"]["http"]["status"] == "error"
+        assert payload["raw"]["http"]["completed"] is False
         assert "httpx exited 1" in payload["raw"]["http"]["error"]
 
     def test_cancellation_callback_is_forwarded(self):

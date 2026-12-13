@@ -59,6 +59,15 @@ class TestParseHttpxOutput:
             == "https://www.example.com/home"
         )
 
+    def test_final_url_accepts_a_one_element_list(self):
+        services, _ = parse_httpx_output(
+            line(final_url=["https://www.example.com/home"])
+        )
+        assert (
+            services[("www.example.com", 443)].final_url
+            == "https://www.example.com/home"
+        )
+
     def test_uses_port_from_url_when_missing(self):
         services, _ = parse_httpx_output(
             line(input="example.com", url="http://example.com/", port=None)
@@ -96,6 +105,82 @@ class TestParseHttpxOutput:
         services, _ = parse_httpx_output(line(hash="deadbeef"))
         assert services[("www.example.com", 443)].body_hash == "deadbeef"
 
+    def test_content_length_comes_from_json_or_header(self):
+        from_json, _ = parse_httpx_output(line(content_length=4096))
+        assert from_json[("www.example.com", 443)].content_length == 4096
+
+        from_header, _ = parse_httpx_output(
+            line(header={"content-length": ["2048"]})
+        )
+        assert from_header[("www.example.com", 443)].content_length == 2048
+
+        missing, _ = parse_httpx_output(line(content_length="nope"))
+        assert missing[("www.example.com", 443)].content_length is None
+
+    def test_unfollowed_redirect_uses_the_location_header(self):
+        services, _ = parse_httpx_output(
+            line(
+                status_code=302,
+                final_url=None,
+                header={"location": ["https://idp.evil.test/login"]},
+            )
+        )
+
+        assert (
+            services[("www.example.com", 443)].final_url
+            == "https://idp.evil.test/login"
+        )
+
+    def test_relative_redirect_is_resolved(self):
+        services, _ = parse_httpx_output(
+            line(header={"location": ["/home"]})
+        )
+
+        assert (
+            services[("www.example.com", 443)].final_url
+            == "https://www.example.com/home"
+        )
+
+    def test_location_is_used_when_final_url_points_at_the_original(self):
+        services, _ = parse_httpx_output(
+            line(
+                status_code=302,
+                final_url="https://www.example.com/",
+                header={"location": ["https://idp.evil.test/login"]},
+            )
+        )
+
+        assert (
+            services[("www.example.com", 443)].final_url
+            == "https://idp.evil.test/login"
+        )
+
+    def test_port_convention_wins_when_both_schemes_answer(self):
+        stdout = "\n".join(
+            [
+                line(url="https://www.example.com/", port="80"),
+                line(url="http://www.example.com/", port="80"),
+                line(url="http://www.example.com/", port="443"),
+                line(url="https://www.example.com/", port="443"),
+            ]
+        )
+
+        services, _ = parse_httpx_output(stdout)
+
+        assert services[("www.example.com", 80)].scheme == "http"
+        assert services[("www.example.com", 443)].scheme == "https"
+
+    def test_same_scheme_keeps_the_later_line(self):
+        stdout = "\n".join(
+            [
+                line(status_code=503),
+                line(status_code=200),
+            ]
+        )
+
+        services, _ = parse_httpx_output(stdout)
+        assert services[("www.example.com", 443)].status_code == 200
+
 
 class TestBuildArgs:
     def test_ports_and_limits_are_passed(self, tmp_path):
@@ -115,6 +200,10 @@ class TestBuildArgs:
         assert args[args.index("-timeout") + 1] == "8"
         assert "-json" in args
         assert "-hash" in args
+        assert "-fhr" in args
+        assert "-follow-redirects" not in args
+        assert args[args.index("-max-redirects") + 1] == "5"
+        assert args[args.index("-rstr") + 1] == "65536"
 
 
 def version_result(returncode=0, stdout="", stderr=""):
@@ -161,10 +250,20 @@ class TestVerify:
     def test_accepts_full_name(self):
         r = runner(
             version_runner=lambda args, **rest: version_result(
-                stdout="ProjectDiscovery's HTTPX v1.2.0\n"
+                stdout="ProjectDiscovery's HTTPX v1.7.0\n"
             )
         )
         assert "ProjectDiscovery" in r.verify()
+
+    def test_rejects_an_old_version(self):
+        r = runner(
+            version_runner=lambda args, **rest: version_result(
+                stdout="httpx v1.3.0\n"
+            )
+        )
+
+        with pytest.raises(HttpxError, match="too old"):
+            r.verify()
 
     def test_rejects_python_httpx(self):
         r = runner(

@@ -53,12 +53,16 @@ def settings(**overrides):
         "dnsx_resolvers": "/tmp/resolvers.txt",
         "dnsx_timeout": 30.0,
         "httpx_bin": "httpx",
+        "httpx_enabled": True,
+        "httpx_min_version": "1.6.0",
         "httpx_ports": [80, 443],
         "httpx_threads": 50,
         "httpx_rate_limit": 150,
         "httpx_timeout": 10,
         "httpx_max_runtime": 1800.0,
         "httpx_max_hosts": 5000,
+        "httpx_max_redirects": 5,
+        "httpx_response_read_bytes": 65536,
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -343,14 +347,37 @@ class TestHttpJob:
         assert hostnames == ["www.example.com", "api.example.com"]
         assert kwargs["should_stop"] is stop
         assert runner.kwargs["binary"] == "httpx"
+        assert runner.kwargs["min_version"] == "1.6.0"
         assert runner.kwargs["ports"] == [80, 443]
         assert runner.kwargs["threads"] == 50
         assert runner.kwargs["rate_limit"] == 150
         assert runner.kwargs["timeout"] == 10
         assert runner.kwargs["max_runtime"] == 1800.0
         assert runner.kwargs["max_hosts"] == 5000
+        assert runner.kwargs["max_redirects"] == 5
+        assert runner.kwargs["response_read_bytes"] == 65536
         assert client.results == [(12, http_payload())]
         assert client.fails == []
+
+    def test_http_stage_kill_switch_fails_the_job(self, monkeypatch):
+        def fake_stage(*args, **kwargs):
+            raise AssertionError("the stage must not run when disabled")
+
+        monkeypatch.setattr(main, "run_http_stage", fake_stage)
+        client = FakeClient([job(stages=["http"])], hostnames=["www.example.com"])
+
+        main.run_forever(
+            client,
+            settings(httpx_enabled=False),
+            [],
+            sleep=lambda _: None,
+            once=True,
+        )
+
+        assert client.results == []
+        assert client.fails == [
+            (12, "HTTP stage is disabled on this worker (HTTPX_ENABLED=false)")
+        ]
 
     def test_http_error_still_completes_with_no_entries(self, monkeypatch):
         def fake_stage(domain, hostnames, runner, **kwargs):

@@ -29,6 +29,7 @@ def _entry(service) -> dict:
         "headers": dict(service.headers),
         "favicon": service.favicon,
         "body_hash": service.body_hash,
+        "content_length": service.content_length,
     }
 
 
@@ -50,6 +51,7 @@ def run(domain: str, hostnames: list[str], runner, *, should_stop=None) -> dict:
             "raw": {
                 "http": {
                     "status": "error",
+                    "completed": False,
                     "error": message,
                 }
             },
@@ -64,10 +66,13 @@ def run(domain: str, hostnames: list[str], runner, *, should_stop=None) -> dict:
         "raw": {
             "http": {
                 "status": "ok",
+                "completed": True,
                 "domain": domain,
+                "ports": list(getattr(runner, "ports", []) or []),
                 "checked": len(result.hostnames),
                 "responded": len(entries),
                 "no_response": len(result.hostnames) - len(entries),
+                "checked_hostnames": list(result.hostnames),
                 "invalid_hostnames": result.invalid_hostnames,
                 "out_of_domain": result.out_of_domain,
                 "malformed_lines": result.malformed_lines,

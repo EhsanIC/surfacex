@@ -20,19 +20,22 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from cleaning import in_domain, normalize_hostname
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_BINARY = "httpx"
+DEFAULT_MIN_VERSION = "1.6.0"
 DEFAULT_PORTS = (80, 443)
 DEFAULT_THREADS = 50
 DEFAULT_RATE_LIMIT = 150
 DEFAULT_TIMEOUT_SECONDS = 10
 DEFAULT_MAX_RUNTIME_SECONDS = 1800.0
 DEFAULT_MAX_HOSTS = 5000
+DEFAULT_MAX_REDIRECTS = 5
+DEFAULT_RESPONSE_READ_BYTES = 65536
 
 MAX_TITLE_LENGTH = 300
 MAX_TECH_ITEMS = 20
@@ -44,6 +47,7 @@ MAX_HASH_LENGTH = 128
 
 # ProjectDiscovery prints "httpx v1.7.0" (and sometimes its name in full).
 _VERSION_RE = re.compile(r"\bhttpx\s+v\d", re.IGNORECASE)
+_VERSION_NUMBER_RE = re.compile(r"\bv?(\d+)\.(\d+)\.(\d+)\b")
 
 
 class HttpxError(Exception):
@@ -63,6 +67,7 @@ class HttpService:
     headers: dict[str, str] = field(default_factory=dict)
     favicon: str | None = None
     body_hash: str | None = None
+    content_length: int | None = None
 
 
 @dataclass
@@ -73,6 +78,14 @@ class HttpxRun:
     out_of_domain: int = 0
     malformed_lines: int = 0
     truncated_hosts: int = 0
+
+
+def _parse_version(value: str) -> tuple[int, int, int] | None:
+    """The first semantic version in text, or None."""
+    match = _VERSION_NUMBER_RE.search(value or "")
+    if match is None:
+        return None
+    return tuple(int(part) for part in match.groups())
 
 
 def _clean_text(value: object, limit: int) -> str | None:
@@ -142,6 +155,67 @@ def _body_hash(data: dict) -> str | None:
     return _clean_text(data.get("body_md5"), MAX_HASH_LENGTH)
 
 
+def _content_length(data: dict, headers: dict[str, str]) -> int | None:
+    """Response size in bytes, from the JSON field or the header."""
+    for value in (data.get("content_length"), headers.get("content-length")):
+        if value is None or isinstance(value, bool):
+            continue
+        try:
+            length = int(str(value).strip())
+        except ValueError:
+            continue
+        if length >= 0:
+            return length
+    return None
+
+
+def _first_text(value: object, limit: int) -> str | None:
+    """First item of a one-element list, otherwise plain text.
+
+    httpx has emitted some string fields as one-element arrays across
+    releases, so accept both shapes without storing a bracketed list.
+    """
+    if isinstance(value, (list, tuple)):
+        value = value[0] if value else None
+    return _clean_text(value, limit)
+
+
+def _redirect_target(data: dict, url: str, headers: dict[str, str]) -> str | None:
+    """Where the request ended, including an unfollowed off-host Location.
+
+    Only same-host redirects are followed (``-fhr``), so an off-host hop
+    stops at the first response. Recording its Location as the final URL
+    keeps the redirect visible without ever probing the other host.
+    """
+    final_url = _first_text(data.get("final_url"), MAX_URL_LENGTH)
+    if final_url is None or final_url == url:
+        # With -fhr an off-host hop is not followed; httpx may leave
+        # final_url at the original URL, so the first Location still tells us
+        # where it wanted to go without us asking.
+        location = headers.get("location")
+        if location:
+            try:
+                final_url = urljoin(url, location)[:MAX_URL_LENGTH]
+            except ValueError:
+                final_url = None
+    if final_url is None or final_url == url:
+        return None
+    return final_url
+
+
+def _preferred_scheme(port: int) -> str:
+    """The conventional scheme for a port; used as a deterministic tiebreak."""
+    return "http" if port == 80 else "https"
+
+
+def _should_replace(existing: HttpService, new: HttpService) -> bool:
+    """Prefer http on 80 and https on 443; otherwise let the last line win."""
+    if existing.scheme == new.scheme:
+        return True
+    preferred = _preferred_scheme(new.port)
+    return existing.scheme != preferred
+
+
 def _service_from_json(data: dict) -> HttpService | None:
     url = _clean_text(data.get("url"), MAX_URL_LENGTH)
     if url is None:
@@ -172,20 +246,21 @@ def _service_from_json(data: dict) -> HttpService | None:
     if status_code is not None and not 100 <= status_code <= 599:
         status_code = None
 
-    final_url = _clean_text(data.get("final_url"), MAX_URL_LENGTH)
+    headers = _clean_headers(data.get("header"))
 
     return HttpService(
         hostname=hostname,
         port=port,
         scheme=scheme,
         url=url,
-        final_url=final_url if final_url and final_url != url else None,
+        final_url=_redirect_target(data, url, headers),
         status_code=status_code,
         title=_clean_text(data.get("title"), MAX_TITLE_LENGTH),
         tech=_clean_tech(data.get("tech")),
-        headers=_clean_headers(data.get("header")),
+        headers=headers,
         favicon=_clean_text(data.get("favicon"), MAX_HASH_LENGTH),
         body_hash=_body_hash(data),
+        content_length=_content_length(data, headers),
     )
 
 
@@ -193,8 +268,9 @@ def parse_httpx_output(stdout: str) -> tuple[dict[tuple[str, int], HttpService],
     """Parse httpx JSONL into services keyed by (hostname, port).
 
     Returns ``(services, malformed_count)``. Malformed lines are skipped, not
-    fatal: one bad line should not throw away a whole scan. A later line for
-    the same host+port wins, so one row per service survives retries.
+    fatal: one bad line should not throw away a whole scan. One row per
+    host+port survives: a later line wins, except that the port's conventional
+    scheme (http on 80, https on 443) wins over a conflicting one.
     """
     services: dict[tuple[str, int], HttpService] = {}
     malformed = 0
@@ -216,7 +292,10 @@ def parse_httpx_output(stdout: str) -> tuple[dict[tuple[str, int], HttpService],
         if service is None:
             malformed += 1
             continue
-        services[(service.hostname, service.port)] = service
+        key = (service.hostname, service.port)
+        existing = services.get(key)
+        if existing is None or _should_replace(existing, service):
+            services[key] = service
 
     return services, malformed
 
@@ -255,9 +334,16 @@ def build_args(
     threads: int,
     rate_limit: int,
     timeout: int,
-    max_redirects: int = 5,
+    max_redirects: int = DEFAULT_MAX_REDIRECTS,
+    response_read_bytes: int = DEFAULT_RESPONSE_READ_BYTES,
 ) -> list[str]:
-    """The exact httpx argument list. No shell, no string concatenation."""
+    """The exact httpx argument list. No shell, no string concatenation.
+
+    ``-fhr`` follows redirects only when they stay on the same host, so an
+    out-of-scope SSO or CDN hop is recorded (Location header) but never
+    requested. ``-rstr`` caps how much body is read, which also caps what
+    ``-hash`` hashes.
+    """
     return [
         binary,
         "-l",
@@ -282,7 +368,9 @@ def build_args(
         "-favicon",
         "-hash",
         "md5",
-        "-follow-redirects",
+        "-rstr",
+        str(response_read_bytes),
+        "-fhr",
         "-max-redirects",
         str(max_redirects),
     ]
@@ -310,23 +398,29 @@ class HttpxRunner:
         self,
         *,
         binary: str = DEFAULT_BINARY,
+        min_version: str = DEFAULT_MIN_VERSION,
         ports: list[int] | tuple[int, ...] = DEFAULT_PORTS,
         threads: int = DEFAULT_THREADS,
         rate_limit: int = DEFAULT_RATE_LIMIT,
         timeout: int = DEFAULT_TIMEOUT_SECONDS,
         max_runtime: float = DEFAULT_MAX_RUNTIME_SECONDS,
         max_hosts: int = DEFAULT_MAX_HOSTS,
+        max_redirects: int = DEFAULT_MAX_REDIRECTS,
+        response_read_bytes: int = DEFAULT_RESPONSE_READ_BYTES,
         version_runner=subprocess.run,
         popen=subprocess.Popen,
         sleep=time.sleep,
     ) -> None:
         self.binary = binary
+        self.min_version = min_version
         self.ports = list(ports)
         self.threads = threads
         self.rate_limit = rate_limit
         self.timeout = timeout
         self.max_runtime = max_runtime
         self.max_hosts = max_hosts
+        self.max_redirects = max_redirects
+        self.response_read_bytes = response_read_bytes
         self._version_runner = version_runner
         self._popen = popen
         self._sleep = sleep
@@ -366,6 +460,22 @@ class HttpxRunner:
                 "Python's httpx package installs a conflicting `httpx` command; "
                 "set HTTPX_BIN to the full path of ProjectDiscovery's binary."
             )
+
+        required = _parse_version(self.min_version)
+        found = _parse_version(output)
+        if required is None:
+            raise HttpxError(
+                f"HTTPX_MIN_VERSION is not a version: {self.min_version!r}"
+            )
+        if found is None:
+            raise HttpxError(
+                f"could not read an httpx version from {output.splitlines()[0][:120]!r}"
+            )
+        if found < required:
+            raise HttpxError(
+                f"httpx {'.'.join(str(part) for part in found)} is too old; "
+                f"HTTPX_MIN_VERSION is {self.min_version}. Upgrade the binary."
+            )
         return output.splitlines()[0][:200] if output else "httpx"
 
     def enumerate(
@@ -392,6 +502,10 @@ class HttpxRunner:
             raise HttpxError("httpx timeout must be at least 1 second")
         if self.max_runtime <= 0:
             raise HttpxError("httpx maximum runtime must be greater than 0")
+        if self.max_redirects < 0:
+            raise HttpxError("httpx max redirects must be 0 or more")
+        if self.response_read_bytes < 1:
+            raise HttpxError("httpx response read limit must be at least 1 byte")
         if not self.ports:
             raise HttpxError("httpx ports must name at least one port")
 
@@ -437,6 +551,8 @@ class HttpxRunner:
                 threads=self.threads,
                 rate_limit=self.rate_limit,
                 timeout=self.timeout,
+                max_redirects=self.max_redirects,
+                response_read_bytes=self.response_read_bytes,
             )
 
             with open(out_path, "w", encoding="utf-8") as out, open(

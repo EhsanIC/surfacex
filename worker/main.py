@@ -90,18 +90,27 @@ def process_job(
                 timeout=settings.dnsx_timeout,
             )
             payload = run_dns_stage(domain, hostnames, runner)
+        elif not settings.httpx_enabled:
+            client.post_fail(
+                job_id,
+                "HTTP stage is disabled on this worker (HTTPX_ENABLED=false)",
+            )
+            return
         else:
             # HTTP probes only hosts DNS already resolved, so a wildcard or
             # dead name cannot waste the run.
             hostnames = client.get_job_hostnames(job_id)
             runner = HttpxRunner(
                 binary=settings.httpx_bin,
+                min_version=settings.httpx_min_version,
                 ports=settings.httpx_ports,
                 threads=settings.httpx_threads,
                 rate_limit=settings.httpx_rate_limit,
                 timeout=settings.httpx_timeout,
                 max_runtime=settings.httpx_max_runtime,
                 max_hosts=settings.httpx_max_hosts,
+                max_redirects=settings.httpx_max_redirects,
+                response_read_bytes=settings.httpx_response_read_bytes,
             )
             payload = run_http_stage(
                 domain, hostnames, runner, should_stop=should_stop
@@ -254,6 +263,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         version = HttpxRunner(
             binary=settings.httpx_bin,
+            min_version=settings.httpx_min_version,
             ports=settings.httpx_ports,
         ).verify()
         logger.info("httpx ready: %s", version)

@@ -19,6 +19,7 @@ from schemas import (
     ChangeCountsOut,
     ChangeListOut,
     DataCountsOut,
+    DataServiceOut,
     DataRowOut,
     DnsSummaryOut,
     HttpServiceOut,
@@ -33,6 +34,7 @@ from schemas import (
 )
 from services.auth import require_admin
 from services.hostnames import in_scope, normalize_hostname, normalize_scope
+from services.search_query import SearchSyntaxError, parse_search_query
 
 router = APIRouter(tags=["dashboard"], dependencies=[Depends(require_admin)])
 
@@ -273,11 +275,102 @@ LIVE_SQL = (
 PENDING_SQL = "s.dns_checked_at IS NULL"
 
 
+def _parse_q(text: str | None):
+    """Parse the dashboard ``q`` string; syntax errors become friendly 400s."""
+    try:
+        return parse_search_query(text or "")
+    except SearchSyntaxError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _host_search_clauses(query) -> tuple[list[str], list]:
+    """SQL clauses for parsed ``q`` terms against host alias ``s``/program ``p``.
+
+    Shared by the hosts list and its counts so both always agree. Every term
+    ANDs with the others; repeated keys accumulate.
+    """
+    clauses: list[str] = []
+    params: list = []
+
+    for term in query.free_text:
+        like = f"%{term}%"
+        clauses.append(
+            "(s.hostname ILIKE %s OR s.cname ILIKE %s OR p.name ILIKE %s "
+            "OR EXISTS (SELECT 1 FROM http_services x "
+            "WHERE x.program_id = s.program_id AND x.hostname = s.hostname "
+            "AND x.title ILIKE %s))"
+        )
+        params.extend([like, like, like, like])
+    for tech in query.tech:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM http_services x "
+            "WHERE x.program_id = s.program_id AND x.hostname = s.hostname "
+            "AND EXISTS (SELECT 1 FROM unnest(x.tech) t WHERE t ILIKE %s))"
+        )
+        params.append(f"%{tech}%")
+    for title in query.titles:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM http_services x "
+            "WHERE x.program_id = s.program_id AND x.hostname = s.hostname "
+            "AND x.title ILIKE %s)"
+        )
+        params.append(f"%{title}%")
+    for status in query.statuses:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM http_services x "
+            "WHERE x.program_id = s.program_id AND x.hostname = s.hostname "
+            "AND x.status_code = %s)"
+        )
+        params.append(status)
+    for wanted_port in query.ports:
+        # port: matches either source (HTTP service port or open port), so
+        # users do not need to know which stage found it; the payload keeps
+        # both lists separate so the source stays visible in the results.
+        clauses.append(
+            "(EXISTS (SELECT 1 FROM http_services x "
+            "WHERE x.program_id = s.program_id AND x.hostname = s.hostname "
+            "AND x.port = %s) "
+            "OR EXISTS (SELECT 1 FROM open_ports op "
+            "WHERE op.program_id = s.program_id AND op.port = %s "
+            "AND op.ip = ANY(s.ips)))"
+        )
+        params.extend([wanted_port, wanted_port])
+    for domain in query.domains:
+        clauses.append(
+            "(s.hostname = %s OR right(s.hostname, length(%s) + 1) = '.' || %s)"
+        )
+        params.extend([domain, domain, domain])
+    if query.new:
+        clause = (
+            "EXISTS (SELECT 1 FROM changes c "
+            "WHERE c.program_id = s.program_id AND c.hostname = s.hostname "
+            "AND c.acknowledged_at IS NULL"
+        )
+        if query.new_days is not None:
+            clause += " AND c.detected_at >= now() - (%s * interval '1 day')"
+            params.append(query.new_days)
+        clauses.append(clause + ")")
+    if query.cdn is True:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM open_ports op "
+            "WHERE op.program_id = s.program_id AND op.ip = ANY(s.ips) "
+            "AND op.is_cdn)"
+        )
+    elif query.cdn is False:
+        clauses.append(
+            "NOT EXISTS (SELECT 1 FROM open_ports op "
+            "WHERE op.program_id = s.program_id AND op.ip = ANY(s.ips) "
+            "AND op.is_cdn)"
+        )
+    return clauses, params
+
+
 def _data_filters(
     program_id: int | None,
     search: str,
     new_only: bool = False,
     port: int | None = None,
+    query=None,
 ) -> tuple[list[str], list]:
     clauses: list[str] = []
     params: list = []
@@ -304,6 +397,10 @@ def _data_filters(
             "(s.hostname ILIKE %s OR s.cname ILIKE %s OR p.name ILIKE %s)"
         )
         params.extend([like, like, like])
+    if query is not None:
+        q_clauses, q_params = _host_search_clauses(query)
+        clauses.extend(q_clauses)
+        params.extend(q_params)
     return clauses, params
 
 
@@ -762,9 +859,16 @@ def data_counts(
         default=None, ge=1, le=65535,
         description="Only hostnames with this open port on one of their IPs",
     ),
+    q: str = Query(
+        default="",
+        max_length=1000,
+        description="Search syntax: tech:, port:, status:, title:, domain:, new:, cdn:",
+    ),
 ) -> dict:
     """Counts for the live/pending/all chips, under the same filters."""
-    clauses, params = _data_filters(program_id, search, new_only=new, port=port)
+    clauses, params = _data_filters(
+        program_id, search, new_only=new, port=port, query=_parse_q(q)
+    )
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with connection() as conn, conn.cursor() as cur:
         cur.execute(
@@ -819,11 +923,18 @@ def list_data(
         default=None, ge=1, le=65535,
         description="Only hostnames with this open port on one of their IPs",
     ),
+    q: str = Query(
+        default="",
+        max_length=1000,
+        description="Search syntax: tech:, port:, status:, title:, domain:, new:, cdn:",
+    ),
     limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     offset: int = Query(default=0, ge=0),
 ) -> list[dict]:
     """Flat inventory: one row per hostname across every program."""
-    clauses, params = _data_filters(program_id, search, new_only=new, port=port)
+    clauses, params = _data_filters(
+        program_id, search, new_only=new, port=port, query=_parse_q(q)
+    )
     if id is not None:
         clauses.append("s.id = %s")
         params.append(id)
@@ -847,6 +958,143 @@ def list_data(
     return [dict(zip(DATA_KEYS, row)) for row in rows]
 
 
+@router.get("/data/services", response_model=list[DataServiceOut])
+def list_data_services(
+    program_id: int | None = Query(
+        default=None, description="Only services in this program"
+    ),
+    view: str | None = Query(
+        default=None, pattern="^(live|pending|all)$",
+        description="live (non-stale service) or pending (host never DNS-checked)",
+    ),
+    search: str = Query(default="", max_length=253),
+    new: bool = Query(default=False),
+    port: int | None = Query(
+        default=None, ge=1, le=65535,
+        description="Service port, or an open port on the host's IPs",
+    ),
+    q: str = Query(
+        default="",
+        max_length=1000,
+        description="Search syntax: tech:, port:, status:, title:, domain:, new:, cdn:",
+    ),
+    limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    offset: int = Query(default=0, ge=0),
+) -> list[dict]:
+    """Services view: one row per HTTP service, same ``q`` parser as hosts.
+
+    ``port:`` keeps the hosts semantics — the row's own service port OR an
+    open port found on the owning host's IPs — so a search narrows to the
+    same hosts in both views.
+    """
+    parsed = _parse_q(q)
+    clauses: list[str] = []
+    params: list = []
+    if program_id is not None:
+        clauses.append("h.program_id = %s")
+        params.append(program_id)
+    if view == "live":
+        clauses.append("NOT h.stale")
+    elif view == "pending":
+        clauses.append("s.dns_checked_at IS NULL")
+    if search.strip():
+        like = f"%{search.strip()}%"
+        clauses.append("(h.hostname ILIKE %s OR h.title ILIKE %s OR p.name ILIKE %s)")
+        params.extend([like, like, like])
+    if new:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM changes c WHERE c.program_id = h.program_id "
+            "AND c.hostname = h.hostname AND c.acknowledged_at IS NULL)"
+        )
+    if port is not None:
+        clauses.append(
+            "(h.port = %s OR EXISTS (SELECT 1 FROM open_ports op "
+            "WHERE op.program_id = h.program_id AND op.port = %s "
+            "AND op.ip = ANY(s.ips)))"
+        )
+        params.extend([port, port])
+
+    for term in parsed.free_text:
+        like = f"%{term}%"
+        clauses.append(
+            "(h.hostname ILIKE %s OR h.title ILIKE %s OR s.cname ILIKE %s "
+            "OR p.name ILIKE %s)"
+        )
+        params.extend([like, like, like, like])
+    for tech in parsed.tech:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM unnest(h.tech) t WHERE t ILIKE %s)"
+        )
+        params.append(f"%{tech}%")
+    for title in parsed.titles:
+        clauses.append("h.title ILIKE %s")
+        params.append(f"%{title}%")
+    for status in parsed.statuses:
+        clauses.append("h.status_code = %s")
+        params.append(status)
+    for wanted_port in parsed.ports:
+        clauses.append(
+            "(h.port = %s OR EXISTS (SELECT 1 FROM open_ports op "
+            "WHERE op.program_id = h.program_id AND op.port = %s "
+            "AND op.ip = ANY(s.ips)))"
+        )
+        params.extend([wanted_port, wanted_port])
+    for domain in parsed.domains:
+        clauses.append(
+            "(s.hostname = %s OR right(s.hostname, length(%s) + 1) = '.' || %s)"
+        )
+        params.extend([domain, domain, domain])
+    if parsed.new:
+        clause = (
+            "EXISTS (SELECT 1 FROM changes c "
+            "WHERE c.program_id = h.program_id AND c.hostname = h.hostname "
+            "AND c.acknowledged_at IS NULL"
+        )
+        if parsed.new_days is not None:
+            clause += " AND c.detected_at >= now() - (%s * interval '1 day')"
+            params.append(parsed.new_days)
+        clauses.append(clause + ")")
+    if parsed.cdn is True:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM open_ports op "
+            "WHERE op.program_id = h.program_id AND op.ip = ANY(s.ips) "
+            "AND op.is_cdn)"
+        )
+    elif parsed.cdn is False:
+        clauses.append(
+            "NOT EXISTS (SELECT 1 FROM open_ports op "
+            "WHERE op.program_id = h.program_id AND op.ip = ANY(s.ips) "
+            "AND op.is_cdn)"
+        )
+
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    params.extend([limit, offset])
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT {HTTP_SERVICE_COLUMNS}, p.name AS program_name
+            FROM http_services h
+            JOIN subdomains s
+              ON s.program_id = h.program_id AND s.hostname = h.hostname
+            JOIN programs p ON p.id = h.program_id
+            LEFT JOIN LATERAL (
+                SELECT j.id FROM jobs j
+                WHERE j.program_id = h.program_id
+                  AND 'http' = ANY(j.stages)
+                  AND j.status = 'done'
+                ORDER BY j.id DESC
+                LIMIT 1
+            ) latest ON true
+            {where}
+            ORDER BY h.hostname ASC, h.port ASC
+            LIMIT %s OFFSET %s
+            """,
+            params,
+        )
+        rows = cur.fetchall()
+    return [dict(zip(HTTP_SERVICE_KEYS + ["program_name"], row)) for row in rows]
+
+
 # --- HTTP services --------------------------------------------------------
 
 HTTP_SERVICE_COLUMNS = """
@@ -854,8 +1102,8 @@ HTTP_SERVICE_COLUMNS = """
     h.title, h.tech, h.headers, h.favicon, h.body_hash, h.content_length,
     h.signature, h.wildcard, h.stale, h.redirects_to_sibling,
     h.last_failure_reason,
-    (h.first_seen_job_id = latest.id) AS is_new,
-    (h.changed AND h.last_job_id = latest.id) AS changed,
+    COALESCE(h.first_seen_job_id = latest.id, false) AS is_new,
+    COALESCE(h.changed AND h.last_job_id = latest.id, false) AS changed,
     h.first_seen, h.last_seen, h.last_checked_at,
     h.tls_subject_dn, h.tls_issuer_dn, h.tls_sans, h.tls_not_before,
     h.tls_not_after, h.tls_fingerprint_sha256, h.tls_self_signed,
@@ -924,6 +1172,11 @@ def list_http_services(
         description="Filter to services flagged as wildcard/parked",
     ),
     search: str = Query(default="", max_length=253),
+    q: str = Query(
+        default="",
+        max_length=1000,
+        description="Search syntax: tech:, port:, status:, title:, domain:, new:, cdn:",
+    ),
     sort: str = Query(default="hostname"),
     order: str = Query(default="asc", pattern="^(asc|desc)$"),
     limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
@@ -952,6 +1205,64 @@ def list_http_services(
     if search:
         clauses.append("h.hostname ILIKE %s")
         params.append(f"%{search}%")
+
+    # Same q syntax as /data, scoped to this program's services. Host-level
+    # terms (domain/new/cdn, port via open ports) resolve through the
+    # owning subdomain row.
+    parsed = _parse_q(q)
+    for term in parsed.free_text:
+        like = f"%{term}%"
+        clauses.append("(h.hostname ILIKE %s OR h.title ILIKE %s)")
+        params.extend([like, like])
+    for tech_term in parsed.tech:
+        clauses.append("EXISTS (SELECT 1 FROM unnest(h.tech) t WHERE t ILIKE %s)")
+        params.append(f"%{tech_term}%")
+    for title in parsed.titles:
+        clauses.append("h.title ILIKE %s")
+        params.append(f"%{title}%")
+    for status in parsed.statuses:
+        clauses.append("h.status_code = %s")
+        params.append(status)
+    host_exists = (
+        "EXISTS (SELECT 1 FROM subdomains sx "
+        "WHERE sx.program_id = h.program_id AND sx.hostname = h.hostname AND %s)"
+    )
+    for wanted_port in parsed.ports:
+        clauses.append(
+            "(h.port = %s OR " + host_exists % (
+                "EXISTS (SELECT 1 FROM open_ports op "
+                "WHERE op.program_id = sx.program_id AND op.port = %s "
+                "AND op.ip = ANY(sx.ips))"
+            ) + ")"
+        )
+        params.extend([wanted_port, wanted_port])
+    for domain in parsed.domains:
+        clauses.append(host_exists % (
+            "(sx.hostname = %s OR right(sx.hostname, length(%s) + 1) = '.' || %s)"
+        ))
+        params.extend([domain, domain, domain])
+    if parsed.new:
+        clause = (
+            "EXISTS (SELECT 1 FROM changes c "
+            "WHERE c.program_id = h.program_id AND c.hostname = h.hostname "
+            "AND c.acknowledged_at IS NULL"
+        )
+        if parsed.new_days is not None:
+            clause += " AND c.detected_at >= now() - (%s * interval '1 day')"
+            params.append(parsed.new_days)
+        clauses.append(clause + ")")
+    if parsed.cdn is True:
+        clauses.append(host_exists % (
+            "EXISTS (SELECT 1 FROM open_ports op "
+            "WHERE op.program_id = sx.program_id AND op.ip = ANY(sx.ips) "
+            "AND op.is_cdn)"
+        ))
+    elif parsed.cdn is False:
+        clauses.append("NOT " + host_exists % (
+            "EXISTS (SELECT 1 FROM open_ports op "
+            "WHERE op.program_id = sx.program_id AND op.ip = ANY(sx.ips) "
+            "AND op.is_cdn)"
+        ))
 
     sort_column = HTTP_SORT_COLUMNS.get(sort, HTTP_SORT_COLUMNS["hostname"])
     direction = "DESC" if order == "desc" else "ASC"

@@ -229,6 +229,12 @@ class HttpServiceOut(BaseModel):
     tls_mismatched: bool = False
 
 
+class DataServiceOut(HttpServiceOut):
+    """One HTTP service row in the cross-program services search view."""
+
+    program_name: str
+
+
 class ChangeOut(BaseModel):
     """One row of the change-tracking event log for a program."""
 

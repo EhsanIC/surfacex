@@ -238,7 +238,7 @@ collected.
 | `ADMIN_PASSWORD` | API | Single dashboard admin password |
 | `SESSION_SECRET` | API | Signs the dashboard login cookie |
 | `SESSION_COOKIE_SECURE` | API | Set to `true` on HTTPS; the cookie is HttpOnly + SameSite=Lax |
-| `ALLOWED_ORIGINS` | API | Comma-separated dashboard origins allowed by CORS |
+| `CORS_ALLOWED_ORIGINS` | API | Comma-separated exact browser origins (scheme + host + port) allowed by CORS; deny-by-default when unset, wildcards/malformed entries fail startup (see DEPLOY.md) |
 | `API_URL` | Worker, Dashboard | Base URL of the API; worker requires HTTPS unless it points at localhost |
 | `ENABLED_SOURCES` | Worker | Comma-separated source names in run order (default `crtsh`) |
 | `POLL_INTERVAL_SECONDS` | Worker | Seconds to wait when there is no job (default 5) |

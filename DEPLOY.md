@@ -50,6 +50,52 @@ cd api
 To go private again: set both flags to `false`, redeploy/rebuild, and the
 login gate returns. No code change involved.
 
+## CORS (`CORS_ALLOWED_ORIGINS`)
+
+The API (FastAPI/Starlette) reads `CORS_ALLOWED_ORIGINS` from its
+environment (`api/`.env locally, Render env vars in production): a
+comma-separated list of **exact** origins — scheme + host + port, e.g.
+`http://localhost:3000,https://surfacex-demo.vercel.app`.
+
+- Missing or empty = **deny by default**: no cross-origin browser request
+  is allowed. There is no `*` fallback.
+- Entries are trimmed, empty entries ignored, and a trailing slash is
+  stripped. A default port (`:80` http / `:443` https) is normalized away.
+- `*`, wildcard hosts (`*.vercel.app`), regex-shaped values, missing
+  scheme, paths, query strings/fragments, userinfo and bad ports are
+  **startup errors** with a clear message — fix the env value and redeploy.
+- Allowed: methods `GET, POST, PUT, DELETE, HEAD, OPTIONS` (only
+  `GET, HEAD, OPTIONS` while `DEMO_MODE` is on), header `Content-Type`
+  (plus the CORS-safelisted headers browsers always may send),
+  `Access-Control-Max-Age: 600`. Credentials are **off**: the dashboard
+  browser only calls the same-origin `/api/backend` rewrite, so the
+  session cookie travels first-party through Vercel and never
+  cross-origin to the API.
+- Vercel **preview URLs are not covered** unless you add each preview
+  origin explicitly. Preview deployments should normally point at a
+  non-production placeholder API anyway (see Vercel section below).
+- Requests without an `Origin` header (curl, the worker, server-side
+  calls) are unaffected. CORS is not a security control for non-browser
+  clients — worker routes always require the worker token.
+
+Note: the normal dashboard path is browser → Vercel `/api/backend/*`
+rewrite → API (server-side), so **CORS does not apply to those calls at
+all**. This allowlist only governs direct cross-origin browser → API
+calls (e.g. a future standalone frontend origin).
+
+First-deploy sequence:
+
+1. Deploy the API with a placeholder origin:
+   `CORS_ALLOWED_ORIGINS=http://localhost:3000`.
+2. Deploy the dashboard on Vercel and copy its production URL.
+3. Set `CORS_ALLOWED_ORIGINS` to that exact URL (no trailing slash) in
+   the Render env settings and redeploy the API.
+4. Test from the live dashboard, then confirm a request from another
+   origin gets no CORS headers, e.g.
+   `curl -i -H "Origin: https://evil.example" https://<api>/health`
+   (no `Access-Control-Allow-Origin` header) while the same request with
+   the production origin echoes that exact origin.
+
 ## Security audit summary
 
 Already in place before the deployment-hardening pass:
@@ -71,7 +117,9 @@ Fixed in the hardening pass (see git log `chore(security)` / `chore(deploy)`):
 
 - Security headers + CSP on the API and dashboard, HSTS, `X-Frame-Options`.
 - Request body size limit (413) and ingest/string/array caps.
-- CORS drops a `*` origin instead of combining it with credentials.
+- Env-driven CORS allowlist (`CORS_ALLOWED_ORIGINS`): exact origins only,
+  deny-by-default, wildcard/malformed entries rejected at startup, no
+  credentialed CORS (see “CORS” below).
 - Interactive API docs (`/docs`, `/openapi.json`) off unless
   `API_DOCS_ENABLED=true` (local development only).
 - Session cookie capped at 7 days; Secure flag on in production.
@@ -102,7 +150,7 @@ never share, never put in dashboard/browser env.
 | `ADMIN_USERNAME` | — | No | Single dashboard login. |
 | `ADMIN_PASSWORD` | — | **Yes** | Single dashboard password. Change from any default before deploy. |
 | `SESSION_COOKIE_SECURE` | `false` | No | **`true` in production** (HTTPS). |
-| `ALLOWED_ORIGINS` | empty (none) | No | Exact Vercel production origin, no trailing slash, e.g. `https://surfacex.vercel.app`. `*` is ignored. The normal browser path goes through the Vercel rewrite and needs no CORS, but direct API calls do. |
+| `CORS_ALLOWED_ORIGINS` | empty = deny all cross-origin | No | Comma-separated exact origins (scheme + host + port), e.g. `http://localhost:3000,https://surfacex.vercel.app`. Trailing slash is stripped; `*`, wildcards and malformed entries fail startup. See “CORS” below. |
 | `TRUST_PROXY_HEADERS` | `false` | No | `true` on Render only (scheme/client IP from proxy headers). Never on a directly exposed API. |
 | `API_DOCS_ENABLED` | `false` | No | `true` locally only; exposes `/docs` + `/openapi.json`. |
 | `MAX_REQUEST_BODY_BYTES` | `33554432` (32 MiB) | No | Requests larger than this get 413. |
@@ -225,7 +273,7 @@ v2.17.0 in `worker/WORKER.md`.
    they never run automatically on requests or deploys.
 3. **Render**: import the repo, or apply `render.yaml`. Set the manual
    env vars: pooled `DATABASE_URL`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`,
-   and `ALLOWED_ORIGINS` (your Vercel production domain once known).
+   and `CORS_ALLOWED_ORIGINS` (your Vercel production domain once known).
    `WORKER_TOKEN` / `SESSION_SECRET` are generated by the blueprint —
    copy the token into the worker's `.env` afterwards. Confirm the health
    check path is `/health` and the service responds there.
@@ -293,7 +341,7 @@ v2.17.0 in `worker/WORKER.md`.
 - **First request very slow / worker says API unreachable**: Render free
   service was asleep and is waking; the worker backs off (up to 60s) and
   retries by itself. Check the Render service is not crashed (logs/health).
-- **CORS errors in the browser console**: `ALLOWED_ORIGINS` must be the
+- **CORS errors in the browser console**: `CORS_ALLOWED_ORIGINS` must be the
   exact Vercel origin (no trailing slash). Remember the normal app path
   uses the same-origin Vercel rewrite, so persistent CORS errors usually
   mean `API_URL` on Vercel points at the wrong service.
@@ -322,7 +370,7 @@ v2.17.0 in `worker/WORKER.md`.
 Render dashboard:
 
 - [ ] Set pooled `DATABASE_URL` (least-privilege role), `ADMIN_*`,
-      `ALLOWED_ORIGINS`; confirm `SESSION_COOKIE_SECURE=true`,
+      `CORS_ALLOWED_ORIGINS`; confirm `SESSION_COOKIE_SECURE=true`,
       `DEMO_MODE=false`; copy the generated `WORKER_TOKEN` into the
       worker's `.env` (or set all three secrets yourself).
 - [ ] Confirm the plan and sleep behaviour you accept; check logs once
@@ -334,7 +382,7 @@ Vercel dashboard:
       placeholder (or a separate empty database) and/or enable Deployment
       Protection for Preview deployments.
 - [ ] Confirm the production domain that goes into Render's
-      `ALLOWED_ORIGINS` (exact origin, no trailing slash).
+      `CORS_ALLOWED_ORIGINS` (exact origin, no trailing slash).
 
 Neon dashboard:
 

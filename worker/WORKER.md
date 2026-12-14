@@ -535,13 +535,20 @@ with the `dns` stage from the dashboard's Queue page.
    rejects option-like names (leading `-`), drops out-of-domain names, and
    sends the rest on stdin.
 3. Args are a list, never a shell string:
-   `dnsx -l - -a -aaaa -cname -resp -json -silent -auto-wildcard
-   -r <resolvers> -t <threads> -rl <rate> -retry <retry>`.
-   No `-d`, no `-wd`.
-4. Any valid JSONL line means the host resolved, even without A/AAAA/CNAME.
-   Hosts missing from the output are emitted as `resolved=false`.
-5. Emit exactly one entry per accepted hostname so the API can set
-   `dns_checked_at` for every checked host.
+   `dnsx -l - -a -aaaa -cname -resp -rcode noerror,nxdomain -json -silent
+   -auto-wildcard -r <resolvers> -t <threads> -rl <rate> -retry <retry>`.
+   No `-d`, no `-wd`. `-rcode` makes dnsx emit NXDOMAIN hosts as JSON lines
+   carrying a `status_code` field (older dnsx builds without the JSON rcode
+   fix drop them; absent output then maps to `error` below, fail-safe).
+4. Any valid JSONL line without an NXDOMAIN/error `status_code` means the
+   host resolved, even without A/AAAA/CNAME. A `NXDOMAIN` status_code is
+   emitted with `dns_status="nxdomain"` and `resolved=false`; any other
+   explicit status code is `dns_status="error"`. Hosts missing from the
+   output are emitted as `resolved=false` with `dns_status="error"` —
+   absence is inconclusive, never proof of NXDOMAIN.
+5. Emit exactly one entry per accepted hostname (with its `dns_status`) so
+   the API can set `dns_checked_at` for every checked host and only flip
+   `resolved` on `resolved`/`nxdomain` entries.
 6. On `DnsxError`, return `dns=[]` and
    `raw={"dns": {"status": "error", "error": ...}}`. The job still completes;
    no host's `dns_checked_at`, `ips`, `cname`, or `last_resolved_at` changes.

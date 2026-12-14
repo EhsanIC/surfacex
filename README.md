@@ -141,7 +141,12 @@ Three timestamps have distinct meanings:
 - `dns_checked_at` moves whenever DNS was asked, including a negative answer.
 
 A dnsx failure completes the job with an error on the DNS summary card and does
-not mark any host unresolved or change its existing answer.
+not mark any host unresolved or change its existing answer. The worker also
+reports a per-host `dns_status` (`resolved` / `nxdomain` / `error`, from dnsx
+`-rcode noerror,nxdomain`): only an explicit NXDOMAIN flips a host to
+unresolved and records a change event, while timeouts and other inconclusive
+lookups keep the stored state. Older dnsx builds that drop NXDOMAIN JSON lines
+report those hosts as `error`.
 
 ### HTTP probing
 
@@ -178,6 +183,7 @@ before DNS has run completes with "run DNS first" instead of silent emptiness.
 | `WORKER_TOKEN` | API, Worker | Shared secret for worker authentication |
 | `STUCK_JOB_TIMEOUT_SECONDS` | API | Seconds a job may stay `running` before it is requeued (default 1800) |
 | `MAX_JOB_ATTEMPTS` | API | Claims before a stuck job is marked failed (default 3) |
+| `CHANGE_EVENT_RETENTION_DAYS` | API | Days change events are kept before deletion (default 90) |
 | `HTTP_DNS_RECENCY_DAYS` | API | Only hostnames resolved within this many days are eligible for HTTP (default 30) |
 | `ADMIN_USERNAME` | API | Single dashboard admin username |
 | `ADMIN_PASSWORD` | API | Single dashboard admin password |
@@ -244,6 +250,7 @@ Active scanning stages should always run from a machine you control, never from 
 - [x] HTTP probing on ports 80 and 443 (`httpx`)
 - [x] HTTP enrichment (title, technologies, favicon, headers, final URL)
 - [x] Cross-program data inventory (one row per hostname)
+- [x] Change tracking (new/changed hosts and services, baselines, debounced title/tech changes, "New changes" filter)
 - [ ] Port scanning stage (fills the inventory ports column)
 - [ ] Opt-in vulnerability checks
 - [ ] DNS brute force with wildcard filtering

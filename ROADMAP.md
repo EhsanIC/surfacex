@@ -4,9 +4,9 @@ Order of work: make the data trustworthy first, then add collectors, then add au
 
 ## 1. Data foundation (now)
 
-- [ ] Chained scan: Discovery -> DNS -> HTTP with one click (see the chained scan plan)
-- [ ] Data page redesign with domain -> host -> service layers (simpler, Shodan-style)
-- [ ] Change tracking: first_seen / last_seen and "new since last scan" for hosts, ports, titles and tech
+- [x] Chained scan: Discovery -> DNS -> HTTP with one click (see the chained scan plan)
+- [x] Data page redesign with domain -> host -> service layers (simpler, Shodan-style)
+- [x] Change tracking: first_seen / last_seen and "new since last scan" for hosts, ports, titles and tech
 
 ## 2. More collectors (next)
 

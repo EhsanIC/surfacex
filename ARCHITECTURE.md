@@ -268,6 +268,7 @@ Develop and test locally first, commit and push to GitHub from the start, then d
 - Dashboard is built: programs, jobs, results, DNS summary, and the "new since last scan" view.
 - DNS is built as a separate queued stage: `worker/dnsx.py`, `worker/stages/dns.py`, `POST /worker/jobs/{id}/results` with `dns`, and per-host `ips`, `cname`, `resolved`, `last_resolved_at`, and `dns_checked_at`.
 - HTTP probing is built as a separate queued stage: `worker/httpx_runner.py`, `worker/stages/http.py`, `http_services` keyed by host+port, and `POST /worker/jobs/{id}/results` with `http`. It probes only DNS-resolved hosts on 80/443, defaults on for programs, flags wildcard/parked pages by body hash, and marks services stale after repeated misses.
+- Change tracking is built (Technical Roadmap Guide Phase 2): the API records `changes` events during ingest (new/resolved/unresolved hosts, IP/CNAME changes, new and status/title/tech-changed services), quiet per program+domain+stage baselines with a data-only backfill, title/tech debouncing via `pending_title`/`pending_tech`, and DNS `dns_status` where only an explicit NXDOMAIN flips a host to unresolved. Dashboard reads use `GET /programs/{id}/changes` (+ counts/acknowledge) and the Data page "New changes" filter.
 - Ports and vulnerabilities remain deferred. `crtsh_pg`, `--drain`, and Task Scheduler setup are separate later milestones.
 - Extra stages and integrations are documented but not scheduled: DNS brute force, HTTP enrichment, c99 import, and Telegram alerts.
 

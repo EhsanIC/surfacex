@@ -12,9 +12,10 @@ import argparse
 import logging
 import signal
 import sys
+import threading
 import time
 
-from client import ApiClient, ApiError
+from client import ApiClient, ApiError, Conflict, NotFound
 from config import Settings
 from dnsx import DnsxRunner
 from httpx_runner import HttpxError, HttpxRunner
@@ -46,7 +47,130 @@ def _check_stage(job_id, requested: list[str]) -> str | None:
     return supported[0]
 
 
+def _heartbeat_loop(client, job_id, worker_id, interval_seconds, stop) -> None:
+    """Renew a job lease until ``stop`` is set or the lease is lost.
+
+    A lost lease (409: reclaimed by another worker, or 404: finished) stops
+    the loop for good -- renewing again could steal the job back. Transient
+    API errors only skip that tick; the lease spans several ticks, so one
+    failed heartbeat does not lose the job.
+    """
+    while not stop.wait(interval_seconds):
+        try:
+            client.heartbeat(job_id, worker_id)
+        except (Conflict, NotFound) as exc:
+            logger.warning(
+                "job %s lease lost (%s); stopping heartbeat", job_id, exc
+            )
+            return
+        except ApiError as exc:
+            logger.warning(
+                "job %s heartbeat failed: %s (will retry)", job_id, exc
+            )
+        except Exception as exc:  # a heartbeat thread must never crash the job
+            logger.warning(
+                "job %s heartbeat failed: %s: %s (will retry)",
+                job_id,
+                type(exc).__name__,
+                exc,
+            )
+
+
+class _Heartbeat:
+    """Background lease renewal for one claimed job.
+
+    Inert when the job carries no ``worker_id`` (an older API) or the client
+    has no ``heartbeat`` method (test fakes), so existing callers are
+    unaffected. The interval is the more frequent of the API's suggestion on
+    the claim and the worker's configured cap.
+    """
+
+    def __init__(self, client, job, settings) -> None:
+        self._client = client
+        self._job_id = job.get("id")
+        self._worker_id = job.get("worker_id")
+        candidates = []
+        for raw in (
+            job.get("heartbeat_interval_seconds"),
+            getattr(settings, "job_heartbeat_interval", None),
+        ):
+            try:
+                value = float(raw) if raw not in (None, "") else None
+            except (TypeError, ValueError):
+                value = None
+            if value is not None and value > 0:
+                candidates.append(value)
+        self._interval = max(0.05, min(candidates)) if candidates else 60.0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    @property
+    def enabled(self) -> bool:
+        return bool(
+            self._job_id
+            and self._worker_id
+            and callable(getattr(self._client, "heartbeat", None))
+        )
+
+    def start(self) -> None:
+        if not self.enabled or self._thread is not None:
+            return
+        self._thread = threading.Thread(
+            target=_heartbeat_loop,
+            args=(
+                self._client,
+                self._job_id,
+                self._worker_id,
+                self._interval,
+                self._stop,
+            ),
+            daemon=True,
+            name=f"job-{self._job_id}-heartbeat",
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            # A thread parked in stop.wait wakes at once; one mid-request
+            # finishes that request on its own (daemon) if it runs long.
+            self._thread.join(timeout=2.0)
+            self._thread = None
+
+
 def process_job(
+    client: ApiClient,
+    job: dict,
+    settings: Settings,
+    sources,
+    *,
+    sleep=time.sleep,
+    skipped_sources: dict[str, str] | None = None,
+    should_stop=None,
+) -> None:
+    """Run one claimed job and report the outcome to the API.
+
+    Renews the job's lease from a background thread for the whole run --
+    stage execution and the results/fail post included -- and stops it on
+    every exit path, so a finished job's lease is never left to expire.
+    """
+    heartbeat = _Heartbeat(client, job, settings)
+    heartbeat.start()
+    try:
+        _process_job_inner(
+            client,
+            job,
+            settings,
+            sources,
+            sleep=sleep,
+            skipped_sources=skipped_sources,
+            should_stop=should_stop,
+        )
+    finally:
+        heartbeat.stop()
+
+
+def _process_job_inner(
     client: ApiClient,
     job: dict,
     settings: Settings,

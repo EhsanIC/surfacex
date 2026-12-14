@@ -162,6 +162,7 @@ Only these endpoints are used:
 | --- | --- | --- | --- |
 | `GET` | `/worker/jobs/next` | `200` job / `204` none | Auth header required |
 | `GET` | `/worker/jobs/{id}/hostnames` | `200` | Stored hostnames for a running DNS job; `409` if not running |
+| `POST` | `/worker/jobs/{id}/heartbeat` | `200` | Renew the claimed job's lease (`{worker_id}` from the claim); `409` if another worker owns it, `404` if not running |
 | `POST` | `/worker/jobs/{id}/results` | `200` | `409` if job is not running |
 | `POST` | `/worker/jobs/{id}/fail` | `200` | `404` if job is not running |
 
@@ -615,6 +616,7 @@ python main.py --once   # claim at most one job, then exit (manual testing)
 - Validate `API_URL` (HTTPS, or localhost for development).
 - Resolve `ENABLED_SOURCES` once at startup; unknown names are fatal.
 - `--once` skips the idle sleep so it can be used in smoke tests.
+- While a job runs (stage + results/fail post), a daemon heartbeat thread renews its lease at the more frequent of the API's claim-time interval (lease/3) and `JOB_HEARTBEAT_INTERVAL_SECONDS`. A 409/404 stops renewing (the lease was lost); transient errors skip one tick. Jobs claimed from an older API without a `worker_id` simply run without heartbeats, as before.
 - Handle `SIGINT` and `SIGTERM`: finish the current job, post its result, then
   exit. Do not abandon a running job without posting. Docker's default stop
   timeout is 10 seconds, shorter than a job; if the container is SIGKILLed
@@ -633,6 +635,7 @@ python main.py --once   # claim at most one job, then exit (manual testing)
 | `WORKER_TOKEN` | required | Same value as `api/.env`; never logged |
 | `ENABLED_SOURCES` | `crtsh` | Comma-separated source names; run order |
 | `POLL_INTERVAL_SECONDS` | `5` | Idle sleep |
+| `JOB_HEARTBEAT_INTERVAL_SECONDS` | `60` | Cap on lease-renewal frequency while a job runs (API suggests lease/3 on claim; more frequent wins) |
 | `SOURCE_DELAY_SECONDS` | `2` | Gap between sources |
 | `SOURCE_TIMEOUT_SECONDS` | `60` | Default timeout passed to each source |
 | `SOURCE_RETRY_ATTEMPTS` | `1` | Extra HTTP attempts inside a source |

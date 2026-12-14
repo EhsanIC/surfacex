@@ -227,7 +227,8 @@ collected.
 | --- | --- | --- |
 | `DATABASE_URL` | API | Postgres connection string |
 | `WORKER_TOKEN` | API, Worker | Shared secret for worker authentication |
-| `STUCK_JOB_TIMEOUT_SECONDS` | API | Seconds a job may stay `running` before it is requeued (default 1800) |
+| `JOB_LEASE_SECONDS` | API | Seconds a claimed job's lease lasts before expiry; the worker heartbeats to renew it (default 300, heartbeat suggested at lease/3) |
+| `STUCK_JOB_TIMEOUT_SECONDS` | API | Legacy fallback for jobs claimed before leases: seconds a job may stay `running` with no lease before it is requeued (default 1800) |
 | `MAX_JOB_ATTEMPTS` | API | Claims before a stuck job is marked failed (default 3) |
 | `CHANGE_EVENT_RETENTION_DAYS` | API | Days change events are kept before deletion (default 90) |
 | `HTTP_DNS_RECENCY_DAYS` | API | Only hostnames resolved within this many days are eligible for HTTP (default 30) |
@@ -241,6 +242,7 @@ collected.
 | `API_URL` | Worker, Dashboard | Base URL of the API; worker requires HTTPS unless it points at localhost |
 | `ENABLED_SOURCES` | Worker | Comma-separated source names in run order (default `crtsh`) |
 | `POLL_INTERVAL_SECONDS` | Worker | Seconds to wait when there is no job (default 5) |
+| `JOB_HEARTBEAT_INTERVAL_SECONDS` | Worker | Cap on how often the worker renews a claimed job's lease while it runs (default 60; the API's claim-time suggestion is lease/3, the more frequent wins) |
 | `SOURCE_DELAY_SECONDS` | Worker | Gap between sources, so providers are never hit together (default 2) |
 | `SOURCE_TIMEOUT_SECONDS` | Worker | Default timeout passed to each source (default 60) |
 | `SOURCE_RETRY_ATTEMPTS` | Worker | Extra HTTP attempts inside a source (default 1) |

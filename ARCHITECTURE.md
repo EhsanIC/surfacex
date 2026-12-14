@@ -263,7 +263,7 @@ Develop and test locally first, commit and push to GitHub from the start, then d
 
 ## Current status
 
-- API is built: admin session auth, worker token auth, programs/jobs/subdomains, and stuck-job recovery.
+- API is built: admin session auth, worker token auth, programs/jobs/subdomains, and lease-based stuck-job recovery (claim stamps `locked_at`/`lease_expires_at`/`worker_id`; the worker renews via `POST /worker/jobs/{id}/heartbeat`; expiry requeues with a legacy `started_at` fallback for pre-lease jobs).
 - Worker is built: poll loop, shared HTTP source helper, five keyless HTTP sources, optional Chaos/VirusTotal, an optional subfinder module, crt.sh, sequential source runner, multi-source results, and unit tests.
 - Dashboard is built: programs, jobs, results, DNS summary, and the "new since last scan" view.
 - DNS is built as a separate queued stage: `worker/dnsx.py`, `worker/stages/dns.py`, `POST /worker/jobs/{id}/results` with `dns`, and per-host `ips`, `cname`, `resolved`, `last_resolved_at`, and `dns_checked_at`.

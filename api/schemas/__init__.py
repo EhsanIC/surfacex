@@ -27,6 +27,7 @@ from .dashboard import (
 from .worker import (
     DnsResultIn,
     FailIn,
+    HeartbeatIn,
     HttpResultIn,
     ResultsIn,
     SubdomainIn,
@@ -47,6 +48,7 @@ __all__ = [
     "DnsResultIn",
     "DnsSummaryOut",
     "FailIn",
+    "HeartbeatIn",
     "HttpResultIn",
     "HttpServiceOut",
     "HttpSummaryOut",

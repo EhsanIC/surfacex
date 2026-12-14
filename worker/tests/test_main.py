@@ -1,9 +1,11 @@
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
 
 import main
-from client import ApiError
+from client import ApiError, Conflict
 from stages.subdomains import AllSourcesFailed
 
 
@@ -14,6 +16,7 @@ class FakeClient:
         self.hostname_calls = []
         self.results = []
         self.fails = []
+        self.heartbeats = []
 
     def next_job(self):
         if not self.jobs:
@@ -34,6 +37,10 @@ class FakeClient:
     def post_fail(self, job_id, error):
         self.fails.append((job_id, error))
 
+    def heartbeat(self, job_id, worker_id):
+        self.heartbeats.append((job_id, worker_id))
+        return {"status": "ok"}
+
 
 class FakeRunner:
     def __init__(self, **kwargs):
@@ -46,6 +53,7 @@ def settings(**overrides):
         "source_delay": 0.0,
         "error_backoff_seconds": 5.0,
         "poll_interval": 1.0,
+        "job_heartbeat_interval": 60.0,
         "dnsx_bin": "dnsx",
         "dnsx_threads": 100,
         "dnsx_rate_limit": 200,
@@ -407,3 +415,99 @@ class TestHttpJob:
 
         assert client.results == [(12, http_error_payload())]
         assert client.fails == []
+
+
+class TestHeartbeat:
+    def test_loop_heartbeats_until_stopped(self):
+        stop = threading.Event()
+        calls = []
+
+        class Client:
+            def heartbeat(self, job_id, worker_id):
+                calls.append((job_id, worker_id))
+                if len(calls) >= 3:
+                    stop.set()
+                return {"status": "ok"}
+
+        main._heartbeat_loop(Client(), 12, "worker-1", 0.01, stop)
+
+        assert calls == [(12, "worker-1")] * 3
+
+    def test_loop_stops_when_the_lease_is_lost(self):
+        stop = threading.Event()
+        calls = []
+
+        class Client:
+            def heartbeat(self, job_id, worker_id):
+                calls.append((job_id, worker_id))
+                raise Conflict("409")
+
+        main._heartbeat_loop(Client(), 12, "worker-1", 0.01, stop)
+
+        assert calls == [(12, "worker-1")]
+
+    def test_loop_retries_after_a_transient_error(self):
+        stop = threading.Event()
+        calls = []
+
+        class Client:
+            def heartbeat(self, job_id, worker_id):
+                calls.append((job_id, worker_id))
+                if len(calls) == 1:
+                    raise ApiError("POST /worker/jobs/12/heartbeat failed")
+                stop.set()
+                return {"status": "ok"}
+
+        main._heartbeat_loop(Client(), 12, "worker-1", 0.01, stop)
+
+        assert calls == [(12, "worker-1"), (12, "worker-1")]
+
+    def test_process_job_heartbeats_while_the_stage_runs(self, monkeypatch):
+        leased = {
+            **job(),
+            "worker_id": "worker-1",
+            "heartbeat_interval_seconds": 0.01,
+        }
+        client = FakeClient([leased])
+
+        def fake_stage(domain, sources, **kwargs):
+            # Wait (deterministically) for the heartbeat thread to fire.
+            deadline = time.monotonic() + 2.0
+            while not client.heartbeats and time.monotonic() < deadline:
+                time.sleep(0.005)
+            return payload()
+
+        monkeypatch.setattr(main, "run_subdomains_stage", fake_stage)
+
+        main.run_forever(
+            client,
+            settings(job_heartbeat_interval=0.01),
+            ["crtsh"],
+            sleep=lambda _: None,
+            once=True,
+        )
+
+        assert client.heartbeats[0] == (12, "worker-1")
+        assert client.results == [(12, payload())]
+        # The heartbeat stops with the job: no late renewals after posting.
+        count = len(client.heartbeats)
+        time.sleep(0.05)
+        assert len(client.heartbeats) == count
+
+    def test_process_job_without_a_worker_id_never_heartbeats(self, monkeypatch):
+        def fake_stage(domain, sources, **kwargs):
+            return payload()
+
+        monkeypatch.setattr(main, "run_subdomains_stage", fake_stage)
+        client = FakeClient([job()])
+
+        main.run_forever(
+            client,
+            settings(job_heartbeat_interval=0.01),
+            ["crtsh"],
+            sleep=lambda _: None,
+            once=True,
+        )
+
+        assert client.heartbeats == []
+        assert client.results == [(12, payload())]

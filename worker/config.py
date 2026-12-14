@@ -171,6 +171,12 @@ class Settings:
         # Hard ceiling for one ports run, including slow targets.
         self.naabu_max_runtime = _float("NAABU_MAX_RUNTIME_SECONDS", 1800.0)
         self.naabu_max_ips = _int("NAABU_MAX_IPS", 5000)
+        # How often to renew a claimed job's lease while it runs. The API
+        # hands back its own interval on the claim (a third of its lease);
+        # the worker uses whichever is more frequent, so this stays a cap.
+        self.job_heartbeat_interval = _float(
+            "JOB_HEARTBEAT_INTERVAL_SECONDS", 60.0
+        )
         self.api_timeout = _float("API_TIMEOUT_SECONDS", 30.0)
         self.retry_attempts = _int("RETRY_ATTEMPTS", 3)
         self.retry_max_seconds = _float("RETRY_MAX_SECONDS", 30.0)
@@ -193,6 +199,8 @@ class Settings:
             sys.exit("ENABLED_SOURCES must name at least one source")
         if self.retry_attempts < 1:
             sys.exit("RETRY_ATTEMPTS must be at least 1")
+        if self.job_heartbeat_interval <= 0:
+            sys.exit("JOB_HEARTBEAT_INTERVAL_SECONDS must be greater than 0")
         if self.source_retry_attempts < 0:
             sys.exit("SOURCE_RETRY_ATTEMPTS must be 0 or more")
         if self.source_max_bytes <= 0:

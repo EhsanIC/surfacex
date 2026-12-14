@@ -187,3 +187,28 @@ class TestApiClient:
         client, _, _ = make_client([FakeResponse(200, {})])
 
         assert client.get_job_hostnames(9) == []
+
+    def test_heartbeat_posts_worker_id_to_the_lease_endpoint(self):
+        payload = {"status": "ok", "lease_expires_at": "2030-01-01T00:00:00Z"}
+        client, session, _ = make_client([FakeResponse(200, payload)])
+
+        assert client.heartbeat(9, "worker-abc") == payload
+
+        method, url, kwargs = session.calls[0]
+        assert method == "POST"
+        assert url == "https://api.surfacex.test/worker/jobs/9/heartbeat"
+        assert kwargs["json"] == {"worker_id": "worker-abc"}
+        assert kwargs["headers"] == {"x-worker-token": "secret-token"}
+
+    def test_heartbeat_conflict_propagates(self):
+        # 409 = the job was reclaimed by another worker.
+        client, _, _ = make_client([FakeResponse(409)])
+
+        with pytest.raises(Conflict):
+            client.heartbeat(9, "worker-abc")
+
+    def test_heartbeat_not_found_propagates(self):
+        client, _, _ = make_client([FakeResponse(404)])
+
+        with pytest.raises(NotFound):
+            client.heartbeat(9, "worker-abc")

@@ -23,7 +23,7 @@ This guide is the single source of truth. If the older roadmap checklist disagre
 - TLS (Phase 4 partial, done): httpx `-tls-grab` in the existing HTTP run (worker `HTTPX_TLS_GRAB` + per-program `tls_enabled`), leaf cert stored on `http_services`, `cert_changed` only on subject/SAN changes (renewals quiet), in-scope SANs fed back as `tls`-tagged hosts. Screenshots and banner grab remain deferred.
 - Search (Phase 5, done): one server-side `q` parser shared by hosts list/counts, a services-mode view, the program HTTP list and streamed CSV export; chips/search box compose into the same query string; native trigram/GIN indexes, no search engine; `finding:` reserved until a findings collector exists.
 - Dashboard: Next.js (dashboard folder, bun), shadcn/ui, dark UI with a red accent. Pages: Programs, Queue, Jobs, Data. A centered host modal with keyboard triage exists.
-- Phase 0 remainder: stuck-job recovery uses `started_at` timeout + `attempts` (no `locked_at` lease/heartbeat yet).
+- Phase 0 remainder: done. Claiming stamps a lease (`locked_at` / `lease_expires_at` / `worker_id`, migrations 0016-0017; 0017 repairs a deployed database whose recorded 0016 lacked `locked_at`/the lease index) and the worker heartbeats from a background thread (`POST /worker/jobs/{id}/heartbeat`, owner-checked); stuck-job recovery requeues on lease expiry, falling back to the legacy `started_at` timeout only for jobs claimed before leases.
 - Passive discovery never contacts the target. DNS contacts resolvers, HTTP contacts the target, and a ports stage will contact the target heavily. Treat that difference as a first-class concept (see Safety and scope).
 
 ## Principles for every phase
@@ -283,7 +283,7 @@ Goal: send useful, low-noise messages driven by Phase 2 events.
 
 ## Suggested order
 
-0. Phase 0: operational basics (leases, retries, services timestamps). Mostly in place (stuck-job timeout/attempts, service timestamps); lease/heartbeat still open.
+0. Phase 0: operational basics (leases, retries, services timestamps). Done: stuck-job timeout/attempts, service timestamps, and job lease/heartbeat (migrations 0016-0017).
 1. Phase 1: Data page redesign (API endpoints first, then dashboard). Done.
 2. Phase 2: change tracking (schema and ingest logic first, then UI). Done.
 3. Phase 3: ports stage (worker, API, authorization flag, Queue button, UI). Done.

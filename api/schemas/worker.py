@@ -77,3 +77,9 @@ class ResultsIn(BaseModel):
 
 class FailIn(BaseModel):
     error: str = "unknown error"
+
+
+class HeartbeatIn(BaseModel):
+    """One lease renewal from the worker that claimed the job."""
+
+    worker_id: str = Field(min_length=1, max_length=200)

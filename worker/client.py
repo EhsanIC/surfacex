@@ -75,6 +75,21 @@ class ApiClient:
             return None
         return response.json()
 
+    def heartbeat(self, job_id: int, worker_id: str) -> dict:
+        """Renew the lease on a claimed job.
+
+        ``Conflict`` (the job was reclaimed by another worker) and
+        ``NotFound`` (already finished) propagate so the caller can stop
+        renewing; transient failures raise ``ApiError`` after retries and
+        are safe to retry on the next tick.
+        """
+        response = self._request(
+            "POST",
+            f"/worker/jobs/{job_id}/heartbeat",
+            json={"worker_id": worker_id},
+        )
+        return response.json() or {}
+
     def get_job_hostnames(self, job_id: int) -> list[str]:
         """Hostnames for a running DNS or HTTP job's domain."""
         response = self._request("GET", f"/worker/jobs/{job_id}/hostnames")

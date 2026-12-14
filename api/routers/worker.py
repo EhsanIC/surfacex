@@ -10,6 +10,7 @@ itself never runs more than the stage it claimed.
 """
 
 import logging
+import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -17,7 +18,7 @@ from psycopg.types.json import Json
 
 from db import connection
 from db.settings import HTTP_DNS_RECENCY_DAYS, PORTS_RECENCY_DAYS
-from schemas import FailIn, ResultsIn
+from schemas import FailIn, HeartbeatIn, ResultsIn
 from services import stuck_jobs
 from services.auth import require_worker
 from services.dns import merge_dns_entries
@@ -50,10 +51,19 @@ WILDCARD_MIN_SHARE = 0.25
 
 @router.get("/next")
 def next_job() -> Any:
-    """Requeue timed-out jobs, then claim one pending job and mark it running."""
+    """Requeue lease-expired jobs, then claim one pending job and lease it.
+
+    The claim stamps ``locked_at`` / ``lease_expires_at`` / ``worker_id`` and
+    hands the worker its lease id plus a heartbeat interval, so the worker can
+    keep the lease alive for as long as the stage legitimately runs.
+    """
+    lease = stuck_jobs.validated_lease_seconds()
+    worker_id = uuid.uuid4().hex
     claim_sql = """
         UPDATE jobs j
-        SET status = 'running', started_at = now()
+        SET status = 'running', started_at = now(), locked_at = now(),
+            lease_expires_at = now() + (%s * interval '1 second'),
+            worker_id = %s
         FROM programs p
         WHERE j.id = (
             SELECT id FROM jobs
@@ -64,18 +74,28 @@ def next_job() -> Any:
         )
         AND p.id = j.program_id
         RETURNING j.id, j.program_id, j.domain, j.stages, p.scope,
-                  p.tls_enabled
+                  p.tls_enabled, j.locked_at, j.lease_expires_at, j.worker_id
     """
     with connection() as conn, conn.cursor() as cur:
         with conn.transaction():
             # Recover jobs whose worker died before claiming, so this same poll
             # can pick one up. Both statements share one transaction.
             stuck_jobs.requeue_stuck(conn)
-            cur.execute(claim_sql)
+            cur.execute(claim_sql, (lease, worker_id))
             row = cur.fetchone()
     if row is None:
         return Response(status_code=204)
-    job_id, program_id, domain, stages, scope, tls_enabled = row
+    (
+        job_id,
+        program_id,
+        domain,
+        stages,
+        scope,
+        tls_enabled,
+        locked_at,
+        lease_expires_at,
+        claimed_worker_id,
+    ) = row
     return {
         "id": job_id,
         "program_id": program_id,
@@ -83,6 +103,62 @@ def next_job() -> Any:
         "stages": stages,
         "scope": scope,
         "tls_enabled": bool(tls_enabled),
+        "worker_id": claimed_worker_id,
+        "locked_at": locked_at.isoformat() if locked_at else None,
+        "lease_expires_at": lease_expires_at.isoformat() if lease_expires_at else None,
+        "lease_seconds": lease,
+        "heartbeat_interval_seconds": stuck_jobs.heartbeat_interval_seconds(lease),
+    }
+
+
+@router.post("/{job_id}/heartbeat")
+def job_heartbeat(job_id: int, payload: HeartbeatIn) -> dict:
+    """Renew a running job's lease. Only the claiming worker may renew it.
+
+    A heartbeat from a different worker id means the job was reclaimed after
+    this worker's lease expired, so it gets 409 and must stop renewing (its
+    eventual results post will likewise lose to the new owner's). A job that
+    is unknown or no longer running gets 404, matching ``/fail``.
+    """
+    lease = stuck_jobs.validated_lease_seconds()
+    with connection() as conn, conn.cursor() as cur:
+        with conn.transaction():
+            cur.execute(
+                "SELECT status, worker_id FROM jobs WHERE id = %s FOR UPDATE",
+                (job_id,),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="job not found")
+            status, owner = row
+            if status != "running":
+                raise HTTPException(
+                    status_code=404, detail="no running job with that id"
+                )
+            if owner is not None and owner != payload.worker_id:
+                raise HTTPException(
+                    status_code=409, detail="job is leased by another worker"
+                )
+            cur.execute(
+                """
+                UPDATE jobs
+                SET locked_at = now(),
+                    lease_expires_at = now() + (%s * interval '1 second'),
+                    worker_id = COALESCE(worker_id, %s)
+                WHERE id = %s AND status = 'running'
+                RETURNING locked_at, lease_expires_at
+                """,
+                (lease, payload.worker_id, job_id),
+            )
+            locked_at, lease_expires_at = cur.fetchone()
+    return {
+        "status": "ok",
+        "id": job_id,
+        "worker_id": payload.worker_id,
+        "locked_at": locked_at.isoformat() if locked_at else None,
+        "lease_expires_at": lease_expires_at.isoformat() if lease_expires_at else None,
+        "lease_seconds": lease,
+        "heartbeat_interval_seconds": stuck_jobs.heartbeat_interval_seconds(lease),
     }
 
 
@@ -354,6 +430,7 @@ def _store_discovery_results(
         """
         UPDATE jobs
         SET status = 'done', finished_at = now(),
+            locked_at = NULL, lease_expires_at = NULL, worker_id = NULL,
             found = %s, new = %s, updated = %s, dropped = %s
         WHERE id = %s
         """,
@@ -578,6 +655,7 @@ def _store_dns_results(
         """
         UPDATE jobs
         SET status = 'done', finished_at = now(),
+            locked_at = NULL, lease_expires_at = NULL, worker_id = NULL,
             newly_resolved = %s, no_longer_resolving = %s, error = %s
         WHERE id = %s
         """,
@@ -1165,6 +1243,7 @@ def _store_http_results(
         """
         UPDATE jobs
         SET status = 'done', finished_at = now(),
+            locked_at = NULL, lease_expires_at = NULL, worker_id = NULL,
             found = %s, new = %s, updated = %s, dropped = %s,
             checked = %s, responded = %s, error = %s
         WHERE id = %s
@@ -1427,6 +1506,7 @@ def _store_ports_results(
         """
         UPDATE jobs
         SET status = 'done', finished_at = now(),
+            locked_at = NULL, lease_expires_at = NULL, worker_id = NULL,
             found = %s, new = %s, updated = %s, dropped = %s,
             checked = %s, responded = %s, error = %s
         WHERE id = %s
@@ -1603,7 +1683,9 @@ def fail_job(job_id: int, payload: FailIn) -> dict:
         cur.execute(
             """
             UPDATE jobs
-            SET status = 'failed', finished_at = now(), error = %s
+            SET status = 'failed', finished_at = now(),
+                locked_at = NULL, lease_expires_at = NULL, worker_id = NULL,
+                error = %s
             WHERE id = %s AND status = 'running'
             RETURNING id
             """,

@@ -22,7 +22,7 @@ Most recon tooling is a pile of fast, noisy scripts. SurfaceX is meant to be the
 | --- | --- | --- |
 | Subdomains | Passive discovery with subdomain.center, Anubis, HackerTarget, Cert Spotter, Wayback, subfinder, crt.sh, and optional Chaos/VirusTotal | No, third-party sources only |
 | DNS | Resolves A/AAAA/CNAME with `dnsx` as a separate queued job | DNS servers only |
-| HTTP probing | Status, title, technology | Yes, rate limited |
+| HTTP probing | Status, title, technology, TLS certificate (-tls-grab) | Yes, rate limited |
 | Ports | `naabu` connect scan of unique resolved IPs at a per-program profile (top-100 most common ports by default; top-1000 or full range by explicit choice); CDN IPs only ever record 80/443 | Yes — opt-in twice over: per-program authorization plus the worker's `PORTS_ENABLED` |
 | Vulnerabilities | Nuclei with safe templates | Yes, opt-in, flagged for manual review |
 
@@ -175,6 +175,14 @@ Set `HTTPX_ENABLED=false` to make HTTP jobs fail immediately with a clear
 message without probing anything. Queue jobs from the Queue page; a job queued
 before DNS has run completes with "run DNS first" instead of silent emptiness.
 
+TLS certificates are grabbed during the same httpx run (`-tls-grab`, no extra
+requests) when both the worker's `HTTPX_TLS_GRAB` (default `true`) and the
+program's `tls_enabled` setting are on. The leaf cert's issuer, SANs,
+validity window and sha256 fingerprint are stored on the service; a renewal
+with the same names is not a change event, but a subject/SAN change is
+(`cert_changed`). In-scope SANs are fed back as new host candidates tagged
+with source `tls`. Screenshots and banner grabbing are not implemented.
+
 ### Port scanning
 
 Ports is the first clearly active stage and is opt-in twice over: a program
@@ -236,6 +244,7 @@ rate/timeout/concurrency from env vars:
 | `DNSX_TIMEOUT_SECONDS` | Worker | Hard dnsx subprocess timeout (default 120) |
 | `DNSX_RESOLVERS_FILE` | Worker | Resolver list path, relative to `worker/` (default `resolvers.txt`) |
 | `HTTPX_ENABLED` | Worker | Global HTTP kill switch; `false` fails HTTP jobs without probing (default `true`) |
+| `HTTPX_TLS_GRAB` | Worker | Grab TLS certificates during HTTP probes; also gated per program by `tls_enabled` (default `true`) |
 | `HTTPX_BIN` | Worker | Name or full path to ProjectDiscovery `httpx` (default `httpx`) |
 | `HTTPX_MIN_VERSION` | Worker | Refuse an older httpx binary (default `1.6.0`) |
 | `HTTPX_PORTS` | Worker | Ports probed by the HTTP stage (default `80,443`) |
@@ -286,6 +295,7 @@ Active scanning stages should always run from a machine you control, never from 
 - [x] Cross-program data inventory (one row per hostname)
 - [x] Change tracking (new/changed hosts and services, baselines, debounced title/tech changes, "New changes" filter)
 - [x] Port scanning stage (`naabu`, top-100/1000/full profiles, CDN limited to web ports)
+- [x] TLS certificate info on HTTP services (`-tls-grab`, SAN candidates, `cert_changed` events)
 - [ ] Opt-in vulnerability checks
 - [ ] DNS brute force with wildcard filtering
 - [ ] c99 manual import

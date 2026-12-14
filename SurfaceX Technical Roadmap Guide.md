@@ -1,6 +1,6 @@
 # SurfaceX: Technical Roadmap Guide (v2)
 
-Guide for the implementing AI. It covers everything on the roadmap after the chained scan and Phase 2 change tracking (both already done — see Current state). Read the whole thing before starting, then work one phase at a time.
+Guide for the implementing AI. It covers everything on the roadmap after the chained scan, Phase 2 change tracking and Phase 4's TLS extras (all already done — see Current state). Read the whole thing before starting, then work one phase at a time.
 
 This guide is the single source of truth. If the older roadmap checklist disagrees with it, this guide wins.
 
@@ -20,6 +20,7 @@ This guide is the single source of truth. If the older roadmap checklist disagre
 - HTTP eligibility is decided by the API: resolved, fresh within HTTP_DNS_RECENCY_DAYS (default 30) and in scope.
 - Change tracking (Phase 2, done): `changes` event log written by the API during ingest, `stage_baselines` quiet-first-run markers (backfilled only where data exists), `pending_title`/`pending_tech` debounce on `http_services`, per-host `dns_status` from the worker (only NXDOMAIN flips `resolved`), events list/counts/acknowledge endpoints, Data page "New changes" filter, and a changes timeline in the host modal.
 - Ports (Phase 3, done): `naabu` connect scans of unique eligible IPs between DNS and HTTP in the chain, per-program `ports_authorized` + `port_profile` (top100/top1000/full) plus the worker's global `PORTS_ENABLED` gate, CDN IPs limited to 80/443 with `is_cdn`, `open_ports` by IP and `ip_port_checks` recency (14d), baseline-gated `port_new` events. Queue button, program port settings, host-detail ports and Data port filter exist.
+- TLS (Phase 4 partial, done): httpx `-tls-grab` in the existing HTTP run (worker `HTTPX_TLS_GRAB` + per-program `tls_enabled`), leaf cert stored on `http_services`, `cert_changed` only on subject/SAN changes (renewals quiet), in-scope SANs fed back as `tls`-tagged hosts. Screenshots and banner grab remain deferred.
 - Dashboard: Next.js (dashboard folder, bun), shadcn/ui, dark UI with a red accent. Pages: Programs, Queue, Jobs, Data. A centered host modal with keyboard triage exists.
 - Phase 0 remainder: stuck-job recovery uses `started_at` timeout + `attempts` (no `locked_at` lease/heartbeat yet).
 - Passive discovery never contacts the target. DNS contacts resolvers, HTTP contacts the target, and a ports stage will contact the target heavily. Treat that difference as a first-class concept (see Safety and scope).
@@ -285,8 +286,8 @@ Goal: send useful, low-noise messages driven by Phase 2 events.
 1. Phase 1: Data page redesign (API endpoints first, then dashboard). Done.
 2. Phase 2: change tracking (schema and ingest logic first, then UI). Done.
 3. Phase 3: ports stage (worker, API, authorization flag, Queue button, UI). Done.
-4. Phase 4: TLS first, then screenshots; banners only on request. Next.
-5. Phase 5: search and filters.
+4. Phase 4: TLS first, then screenshots; banners only on request. TLS done; screenshots/banner deferred.
+5. Phase 5: search and filters. Next.
 6. Phase 6: Telegram alerts.
 7. Phase 7: only when triggered.
 

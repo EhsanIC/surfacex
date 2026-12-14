@@ -591,6 +591,19 @@ with the `dns` stage from the dashboard's Queue page.
    `raw.ports.status="error"`; the job completes with the error, no IP
    counts as checked, and a chain stops.
 
+## 10d. HTTP stage TLS grab
+
+When `HTTPX_TLS_GRAB` is true **and** the claimed job carries
+`tls_enabled=true` (the per-program flag from the API), the existing httpx
+run adds `-tls-grab` — the leaf certificate comes from the handshake the
+probe already made, so there is no separate TLS stage and no extra HTTP
+requests. The parser maps the `tls` object (verified against httpx/tlsx
+source: `subject_an` SANs, `subject_dn`, `issuer_dn`, `not_before`,
+`not_after`, `fingerprint_hash.sha256`, `self_signed`, `mismatched`) into a
+`TlsInfo` on the service; missing or malformed TLS data degrades to no
+cert data and never fails the run. Screenshots (`-screenshot`) are not
+used.
+
 ## 11. Main loop
 
 ```text
@@ -637,6 +650,7 @@ python main.py --once   # claim at most one job, then exit (manual testing)
 | `DNSX_TIMEOUT_SECONDS` | `120` | Hard dnsx subprocess timeout |
 | `DNSX_RESOLVERS_FILE` | `resolvers.txt` | Resolver list, relative to `worker/` by default |
 | `HTTPX_BIN` | `httpx` | ProjectDiscovery httpx; set a full path to avoid Python's `httpx` command |
+| `HTTPX_TLS_GRAB` | `true` | Grab TLS certificates with `-tls-grab` during HTTP probes (also gated per program) |
 | `HTTPX_PORTS` | `80,443` | Comma-separated ports to probe |
 | `HTTPX_THREADS` | `50` | httpx worker threads |
 | `HTTPX_RATE_LIMIT` | `150` | httpx requests per second |

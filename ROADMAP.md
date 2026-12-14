@@ -13,7 +13,9 @@ Order of work: make the data trustworthy first, then add collectors, then add au
 Each new stage writes to the shared tables (host, service, finding) and records "last checked".
 
 - [x] Ports stage (naabu, connect scan): reads resolved IPs, one row per host+port
-- [ ] Cheap extras only: TLS certificate info, screenshots, optional banner grab
+- [x] Cheap extras only: TLS certificate info (done, via httpx `-tls-grab`)
+- [ ] Screenshots (deferred)
+- [ ] Optional banner grab (only if requested)
 
 ## 3. Automation (after that)
 

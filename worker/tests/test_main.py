@@ -494,6 +494,26 @@ class TestHeartbeat:
         time.sleep(0.05)
         assert len(client.heartbeats) == count
 
+    def test_heartbeat_seconds_alias_is_accepted(self, monkeypatch):
+        from config import Settings
+
+        monkeypatch.setenv("API_URL", "https://api.surfacex.test")
+        monkeypatch.setenv("WORKER_TOKEN", "token")
+        monkeypatch.delenv("JOB_HEARTBEAT_INTERVAL_SECONDS", raising=False)
+        monkeypatch.setenv("JOB_HEARTBEAT_SECONDS", "15")
+
+        assert Settings().job_heartbeat_interval == 15.0
+
+    def test_heartbeat_interval_name_wins_over_alias(self, monkeypatch):
+        from config import Settings
+
+        monkeypatch.setenv("API_URL", "https://api.surfacex.test")
+        monkeypatch.setenv("WORKER_TOKEN", "token")
+        monkeypatch.setenv("JOB_HEARTBEAT_SECONDS", "15")
+        monkeypatch.setenv("JOB_HEARTBEAT_INTERVAL_SECONDS", "20")
+
+        assert Settings().job_heartbeat_interval == 20.0
+
     def test_process_job_without_a_worker_id_never_heartbeats(self, monkeypatch):
         def fake_stage(domain, sources, **kwargs):
             return payload()

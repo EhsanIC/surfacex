@@ -635,7 +635,7 @@ python main.py --once   # claim at most one job, then exit (manual testing)
 | `WORKER_TOKEN` | required | Same value as `api/.env`; never logged |
 | `ENABLED_SOURCES` | `crtsh` | Comma-separated source names; run order |
 | `POLL_INTERVAL_SECONDS` | `5` | Idle sleep |
-| `JOB_HEARTBEAT_INTERVAL_SECONDS` | `60` | Cap on lease-renewal frequency while a job runs (API suggests lease/3 on claim; more frequent wins) |
+| `JOB_HEARTBEAT_INTERVAL_SECONDS` | `30` | Cap on lease-renewal frequency while a job runs (API suggests lease/3 on claim; more frequent wins; `JOB_HEARTBEAT_SECONDS` accepted as alias) |
 | `SOURCE_DELAY_SECONDS` | `2` | Gap between sources |
 | `SOURCE_TIMEOUT_SECONDS` | `60` | Default timeout passed to each source |
 | `SOURCE_RETRY_ATTEMPTS` | `1` | Extra HTTP attempts inside a source |

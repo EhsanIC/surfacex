@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 STUCK_JOB_TIMEOUT_SECONDS = int(setting("STUCK_JOB_TIMEOUT_SECONDS") or 1800)
 MAX_JOB_ATTEMPTS = int(setting("MAX_JOB_ATTEMPTS") or 3)
-JOB_LEASE_SECONDS = int(setting("JOB_LEASE_SECONDS") or 300)
+JOB_LEASE_SECONDS = int(setting("JOB_LEASE_SECONDS") or 120)
 
 # A running job is expired when its lease has run out, or -- for a job claimed
 # before leases -- when it has been running past the legacy stuck timeout.

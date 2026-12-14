@@ -19,10 +19,12 @@ from config import Settings
 from dnsx import DnsxRunner
 from httpx_runner import HttpxError, HttpxRunner
 from logging_setup import configure
+from naabu_runner import NaabuError, NaabuRunner
 from sources import build_sources
 from stages import SUPPORTED_STAGES
 from stages.dns import run as run_dns_stage
 from stages.http import run as run_http_stage
+from stages.ports import run as run_ports_stage
 from stages.subdomains import AllSourcesFailed, run as run_subdomains_stage
 
 logger = logging.getLogger(__name__)
@@ -90,6 +92,35 @@ def process_job(
                 timeout=settings.dnsx_timeout,
             )
             payload = run_dns_stage(domain, hostnames, runner)
+        elif stage == "ports":
+            if not settings.ports_enabled:
+                # Global kill-switch: complete the job as blocked (not a
+                # failure), so a chained run still proceeds to HTTP and the
+                # job message names the gate that stopped the scan.
+                payload = run_ports_stage(
+                    domain, [], "top100", None, enabled=False
+                )
+            else:
+                # The API owns eligibility (recency, profile, scope): the
+                # worker scans exactly the unique IPs it is handed, once.
+                targets = client.get_job_ips(job_id)
+                runner = NaabuRunner(
+                    binary=settings.naabu_bin,
+                    profile=targets.get("profile") or "top100",
+                    scan_type=settings.naabu_scan_type,
+                    rate_limit=settings.naabu_rate_limit,
+                    threads=settings.naabu_threads,
+                    timeout_ms=settings.naabu_timeout_ms,
+                    retries=settings.naabu_retries,
+                    max_runtime=settings.naabu_max_runtime,
+                    max_ips=settings.naabu_max_ips,
+                )
+                payload = run_ports_stage(
+                    domain,
+                    list(targets.get("ips") or []),
+                    runner.profile,
+                    runner,
+                )
         elif not settings.httpx_enabled:
             client.post_fail(
                 job_id,
@@ -160,6 +191,19 @@ def process_job(
                 counts or "not-owner",
                 duration_ms,
             )
+    elif stage == "ports":
+        raw = (payload.get("raw") or {}).get("ports") or {}
+        logger.info(
+            "job %s domain=%s stage=ports status=%s checked=%s open=%s "
+            "api=%s duration_ms=%d",
+            job_id,
+            domain,
+            raw.get("status"),
+            raw.get("checked"),
+            raw.get("open"),
+            counts or "not-owner",
+            duration_ms,
+        )
     else:
         raw = (payload.get("raw") or {}).get("http") or {}
         if raw.get("status") == "error":
@@ -269,6 +313,16 @@ def main(argv: list[str] | None = None) -> int:
         logger.info("httpx ready: %s", version)
     except HttpxError as exc:
         logger.warning("HTTP stage unavailable until fixed: %s", exc)
+
+    # Same idea for naabu, but only when the ports kill-switch is on: with
+    # PORTS_ENABLED=false (the default) ports jobs complete as blocked and a
+    # missing naabu binary must not warn on every startup.
+    if settings.ports_enabled:
+        try:
+            version = NaabuRunner(binary=settings.naabu_bin).verify()
+            logger.info("naabu ready: %s", version)
+        except NaabuError as exc:
+            logger.warning("Ports stage unavailable until fixed: %s", exc)
 
     try:
         selection = build_sources(

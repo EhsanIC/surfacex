@@ -80,6 +80,11 @@ class ApiClient:
         response = self._request("GET", f"/worker/jobs/{job_id}/hostnames")
         return list(response.json().get("hostnames", []))
 
+    def get_job_ips(self, job_id: int) -> dict:
+        """Eligible IPs and port profile for a running ports job."""
+        response = self._request("GET", f"/worker/jobs/{job_id}/ips")
+        return response.json()
+
     def post_results(self, job_id: int, payload: dict) -> dict:
         """Post results. A 409 means this worker no longer owns the job."""
         try:

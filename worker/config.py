@@ -152,6 +152,21 @@ class Settings:
         self.httpx_response_read_bytes = _int(
             "HTTPX_RESPONSE_READ_BYTES", 65536
         )
+        # Ports stage (naabu). Two gates: this global kill-switch (default
+        # off) and the per-program ports_authorized flag in the API. Ports
+        # jobs are blocked with a clear message while this is false.
+        self.ports_enabled = _bool("PORTS_ENABLED", False)
+        self.naabu_bin = setting("NAABU_BIN", "naabu")
+        # "c" = connect scan (default, no raw-socket privileges needed);
+        # "s" = SYN scan, only where the worker host is privileged for it.
+        self.naabu_scan_type = setting("NAABU_SCAN_TYPE", "c").lower()
+        self.naabu_rate_limit = _int("NAABU_RATE", 200)
+        self.naabu_threads = _int("NAABU_THREADS", 25)
+        self.naabu_timeout_ms = _int("NAABU_TIMEOUT_MS", 1000)
+        self.naabu_retries = _int("NAABU_RETRIES", 1)
+        # Hard ceiling for one ports run, including slow targets.
+        self.naabu_max_runtime = _float("NAABU_MAX_RUNTIME_SECONDS", 1800.0)
+        self.naabu_max_ips = _int("NAABU_MAX_IPS", 5000)
         self.api_timeout = _float("API_TIMEOUT_SECONDS", 30.0)
         self.retry_attempts = _int("RETRY_ATTEMPTS", 3)
         self.retry_max_seconds = _float("RETRY_MAX_SECONDS", 30.0)
@@ -210,6 +225,20 @@ class Settings:
             sys.exit("HTTPX_RESPONSE_READ_BYTES must be at least 1")
         if not self.httpx_min_version.strip():
             sys.exit("HTTPX_MIN_VERSION must name a version")
+        if self.naabu_scan_type not in ("c", "connect", "s", "syn"):
+            sys.exit("NAABU_SCAN_TYPE must be 'c' (connect) or 's' (SYN)")
+        if self.naabu_rate_limit < 1:
+            sys.exit("NAABU_RATE must be at least 1")
+        if self.naabu_threads < 1:
+            sys.exit("NAABU_THREADS must be at least 1")
+        if self.naabu_timeout_ms < 1:
+            sys.exit("NAABU_TIMEOUT_MS must be at least 1")
+        if self.naabu_retries < 0:
+            sys.exit("NAABU_RETRIES must be 0 or more")
+        if self.naabu_max_runtime <= 0:
+            sys.exit("NAABU_MAX_RUNTIME_SECONDS must be greater than 0")
+        if self.naabu_max_ips < 1:
+            sys.exit("NAABU_MAX_IPS must be at least 1")
         if not Path(self.dnsx_resolvers).is_file():
             sys.exit(
                 f"DNSX_RESOLVERS_FILE not found: {self.dnsx_resolvers}"

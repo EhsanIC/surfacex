@@ -63,6 +63,15 @@ def settings(**overrides):
         "httpx_max_hosts": 5000,
         "httpx_max_redirects": 5,
         "httpx_response_read_bytes": 65536,
+        "ports_enabled": False,
+        "naabu_bin": "naabu",
+        "naabu_scan_type": "c",
+        "naabu_rate_limit": 200,
+        "naabu_threads": 25,
+        "naabu_timeout_ms": 1000,
+        "naabu_retries": 1,
+        "naabu_max_runtime": 1800.0,
+        "naabu_max_ips": 5000,
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -194,14 +203,14 @@ class TestRunForever:
             raise AssertionError("stage must not run")
 
         monkeypatch.setattr(main, "run_subdomains_stage", fake_stage)
-        client = FakeClient([job(stages=["ports"])])
+        client = FakeClient([job(stages=["nuclei"])])
 
         main.run_forever(
             client, settings(), [], sleep=lambda _: None, once=True
         )
 
         assert client.results == []
-        assert client.fails == [(12, "unsupported stages: ports")]
+        assert client.fails == [(12, "unsupported stages: nuclei")]
 
     def test_multiple_stages_fail_without_running_either(self, monkeypatch):
         def fake_stage(*args, **kwargs):

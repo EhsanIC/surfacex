@@ -22,6 +22,12 @@ export const metadata: Metadata = {
     template: "%s · SurfaceX",
   },
   description: "Subdomain discovery dashboard",
+  // Private operator tool behind a login: never indexed.
+  robots: {
+    index: false,
+    follow: false,
+    googleBot: { index: false, follow: false },
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -68,6 +68,42 @@ export type DataHttpService = {
   last_checked_at: string | null
 }
 
+export type ChangeKind =
+  | "host_new"
+  | "host_became_resolved"
+  | "host_became_unresolved"
+  | "ips_changed"
+  | "cname_changed"
+  | "service_new"
+  | "service_status_changed"
+  | "service_title_changed"
+  | "service_tech_changed"
+
+export type Change = {
+  id: number
+  program_id: number
+  domain: string
+  hostname: string
+  entity_type: string
+  entity_id: number | null
+  kind: ChangeKind
+  old_value: Record<string, unknown> | unknown[] | string | number | null
+  new_value: Record<string, unknown> | unknown[] | string | number | null
+  job_id: number | null
+  detected_at: string
+  acknowledged_at: string | null
+}
+
+export type ChangeList = {
+  items: Change[]
+  next_cursor: string | null
+}
+
+export type ChangeCounts = {
+  total: number
+  by_kind: Record<string, number>
+}
+
 export type DataView = "live" | "pending" | "all"
 
 export type DataCounts = {
@@ -90,6 +126,7 @@ export type DataRow = {
   first_seen: string
   last_seen: string
   is_new: boolean
+  has_unacked_changes: boolean
   http: DataHttpService[]
 }
 

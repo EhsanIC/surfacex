@@ -9,11 +9,13 @@ import type { DataCounts } from "@/lib/types"
 type UseDataCountsOptions = {
   programId?: number | null
   search?: string
+  newOnly?: boolean
 }
 
 export function useDataCounts({
   programId = null,
   search = "",
+  newOnly = false,
 }: UseDataCountsOptions) {
   const [counts, setCounts] = useState<DataCounts | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -27,6 +29,9 @@ export function useDataCounts({
       if (search.trim()) {
         params.set("search", search.trim())
       }
+      if (newOnly) {
+        params.set("new", "true")
+      }
       try {
         const data = await cachedApiFetch<DataCounts>(
           `/data/counts?${params.toString()}`,
@@ -38,7 +43,7 @@ export function useDataCounts({
         setError(errorMessage(cause))
       }
     },
-    [programId, search]
+    [newOnly, programId, search]
   )
 
   useEffect(() => {

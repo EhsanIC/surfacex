@@ -57,6 +57,28 @@ function writeViewToUrl(view: DataView) {
   )
 }
 
+function readStoredNew(): boolean {
+  return new URLSearchParams(window.location.search).get("new") === "true"
+}
+
+function serverNew(): boolean {
+  return false
+}
+
+function writeNewToUrl(newOnly: boolean) {
+  const params = new URLSearchParams(window.location.search)
+  if (newOnly) {
+    params.set("new", "true")
+  } else {
+    params.delete("new")
+  }
+  window.history.replaceState(
+    null,
+    "",
+    `${window.location.pathname}?${params.toString()}`
+  )
+}
+
 export default function DataPage() {
   const {
     programs,
@@ -76,6 +98,16 @@ export default function DataPage() {
   const view = viewOverride ?? storedView
   const [offset, setOffset] = useState(0)
 
+  // "New changes" is an independent filter on top of the view chips, kept
+  // shareable in the URL (?new=true) like the view itself.
+  const urlNewOnly = useSyncExternalStore(
+    subscribeView,
+    readStoredNew,
+    serverNew
+  )
+  const [newOverride, setNewOverride] = useState<boolean | null>(null)
+  const newOnly = newOverride ?? urlNewOnly
+
   // Typing should not fire one request per keystroke.
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -93,9 +125,16 @@ export default function DataPage() {
     writeViewToUrl(next)
   }
 
+  function handleNewOnlyChange(next: boolean) {
+    setNewOverride(next)
+    setOffset(0)
+    writeNewToUrl(next)
+  }
+
   const { rows, loading, error, reload } = useDataRows({
     programId,
     view,
+    newOnly,
     search,
     limit: PAGE_SIZE,
     offset,
@@ -104,6 +143,13 @@ export default function DataPage() {
   const { counts, reload: reloadCounts } = useDataCounts({
     programId,
     search,
+  })
+  // Hosts with unacknowledged changes under the same program/search filters;
+  // its "all" count is the New-changes chip total.
+  const { counts: newCounts, reload: reloadNewCounts } = useDataCounts({
+    programId,
+    search,
+    newOnly: true,
   })
   const {
     selectedRow,
@@ -116,7 +162,7 @@ export default function DataPage() {
   } = useHostSelection(rows)
 
   const filtered =
-    programId !== null || search !== "" || view !== "all"
+    programId !== null || search !== "" || view !== "all" || newOnly
 
   return (
     <div className="space-y-6">
@@ -130,6 +176,7 @@ export default function DataPage() {
             onClick={() => {
               void reload()
               void reloadCounts()
+              void reloadNewCounts()
             }}
             disabled={loading}
           >
@@ -176,7 +223,14 @@ export default function DataPage() {
           </div>
         </div>
 
-        <ViewChips value={view} onChange={handleViewChange} counts={counts} />
+        <ViewChips
+          value={view}
+          onChange={handleViewChange}
+          counts={counts}
+          newOnly={newOnly}
+          onNewOnlyChange={handleNewOnlyChange}
+          newCount={newCounts ? newCounts.all : null}
+        />
 
         <DataTable
           rows={rows}
@@ -204,6 +258,11 @@ export default function DataPage() {
         canNext={canNext}
         onPrevious={selectPrevious}
         onNext={selectNext}
+        onChangesAcknowledged={() => {
+          void reload(true)
+          void reloadCounts()
+          void reloadNewCounts()
+        }}
       />
     </div>
   )

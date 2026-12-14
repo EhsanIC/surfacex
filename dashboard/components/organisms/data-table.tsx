@@ -87,6 +87,9 @@ export function DataTable({
                   {row.is_new ? (
                     <Badge variant="success">New</Badge>
                   ) : null}
+                  {row.has_unacked_changes ? (
+                    <Badge variant="warning">Changed</Badge>
+                  ) : null}
                 </div>
                 {showProgram ? (
                   <Link

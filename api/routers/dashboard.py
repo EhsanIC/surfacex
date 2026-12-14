@@ -5,13 +5,19 @@ Every route here requires the admin session: the router carries
 in ``worker.py`` and never share these paths.
 """
 
+from datetime import datetime
+
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from db import connection
-from db.settings import HTTP_DNS_RECENCY_DAYS
+from db.settings import CHANGE_EVENT_RETENTION_DAYS, HTTP_DNS_RECENCY_DAYS
 from schemas import (
     STAGE_ORDER,
+    ChangeAckIn,
+    ChangeAckOut,
+    ChangeCountsOut,
+    ChangeListOut,
     DataCountsOut,
     DataRowOut,
     DnsSummaryOut,
@@ -132,6 +138,12 @@ DATA_SQL = """
                ),
                false
            ) AS is_new,
+           EXISTS (
+               SELECT 1 FROM changes c
+               WHERE c.program_id = s.program_id
+                 AND c.hostname = s.hostname
+                 AND c.acknowledged_at IS NULL
+           ) AS has_unacked_changes,
            COALESCE(
                jsonb_agg(
                    jsonb_build_object(
@@ -200,6 +212,7 @@ DATA_KEYS = [
     "first_seen",
     "last_seen",
     "is_new",
+    "has_unacked_changes",
     "http",
 ]
 
@@ -219,13 +232,19 @@ PENDING_SQL = "s.dns_checked_at IS NULL"
 
 
 def _data_filters(
-    program_id: int | None, search: str
+    program_id: int | None, search: str, new_only: bool = False
 ) -> tuple[list[str], list]:
     clauses: list[str] = []
     params: list = []
     if program_id is not None:
         clauses.append("s.program_id = %s")
         params.append(program_id)
+    if new_only:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM changes c "
+            "WHERE c.program_id = s.program_id AND c.hostname = s.hostname "
+            "AND c.acknowledged_at IS NULL)"
+        )
     search = search.strip()
     if search:
         like = f"%{search}%"
@@ -606,9 +625,13 @@ def data_counts(
         max_length=253,
         description="Hostname, CNAME or program name contains this text",
     ),
+    new: bool = Query(
+        default=False,
+        description="Only hostnames with an unacknowledged change event",
+    ),
 ) -> dict:
     """Counts for the live/pending/all chips, under the same filters."""
-    clauses, params = _data_filters(program_id, search)
+    clauses, params = _data_filters(program_id, search, new_only=new)
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with connection() as conn, conn.cursor() as cur:
         cur.execute(
@@ -655,11 +678,15 @@ def list_data(
         max_length=253,
         description="Hostname, CNAME or program name contains this text",
     ),
+    new: bool = Query(
+        default=False,
+        description="Only hostnames with an unacknowledged change event",
+    ),
     limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     offset: int = Query(default=0, ge=0),
 ) -> list[dict]:
     """Flat inventory: one row per hostname across every program."""
-    clauses, params = _data_filters(program_id, search)
+    clauses, params = _data_filters(program_id, search, new_only=new)
     if id is not None:
         clauses.append("s.id = %s")
         params.append(id)
@@ -933,3 +960,174 @@ def get_dns_summary(program_id: int) -> dict:
         "last_resolved_at": last_resolved_at,
         "last_error": last_error,
     }
+
+
+# --- changes (Phase 2 change tracking) ---------------------------------------
+
+CHANGE_COLUMNS = """
+    id, program_id, domain, hostname, entity_type, entity_id, kind,
+    old_value, new_value, job_id, detected_at, acknowledged_at
+"""
+CHANGE_KEYS = [
+    "id",
+    "program_id",
+    "domain",
+    "hostname",
+    "entity_type",
+    "entity_id",
+    "kind",
+    "old_value",
+    "new_value",
+    "job_id",
+    "detected_at",
+    "acknowledged_at",
+]
+CHANGE_KINDS = [
+    "host_new",
+    "host_became_resolved",
+    "host_became_unresolved",
+    "ips_changed",
+    "cname_changed",
+    "service_new",
+    "service_status_changed",
+    "service_title_changed",
+    "service_tech_changed",
+]
+
+
+def _require_program(cur, program_id: int) -> None:
+    cur.execute("SELECT 1 FROM programs WHERE id = %s", (program_id,))
+    if cur.fetchone() is None:
+        raise HTTPException(status_code=404, detail="program not found")
+
+
+def _cleanup_old_changes(cur) -> None:
+    """Retention: drop events past CHANGE_EVENT_RETENTION_DAYS (opportunistic)."""
+    cur.execute(
+        "DELETE FROM changes WHERE detected_at < now() - (%s * interval '1 day')",
+        (CHANGE_EVENT_RETENTION_DAYS,),
+    )
+
+
+def _parse_cursor(cursor: str) -> tuple[datetime, int]:
+    try:
+        detected_raw, id_raw = cursor.rsplit(",", 1)
+        return datetime.fromisoformat(detected_raw), int(id_raw)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="invalid cursor") from None
+
+
+@router.get("/programs/{program_id}/changes", response_model=ChangeListOut)
+def list_changes(
+    program_id: int,
+    domain: str = Query(default="", max_length=253),
+    kind: list[str] = Query(default_factory=list),
+    acknowledged: str = Query(default="all", pattern="^(all|true|false)$"),
+    since: datetime | None = Query(default=None),
+    hostname: str = Query(default="", max_length=253),
+    cursor: str | None = Query(default=None),
+    limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=100),
+) -> dict:
+    """Change events for a program, newest first, cursor paginated."""
+    unknown = [k for k in kind if k not in CHANGE_KINDS]
+    if unknown:
+        raise HTTPException(
+            status_code=400, detail=f"unknown change kind(s): {', '.join(unknown)}"
+        )
+    clauses: list[str] = ["c.program_id = %s"]
+    params: list = [program_id]
+    if domain.strip():
+        clauses.append("c.domain = %s")
+        params.append(domain.strip())
+    if kind:
+        clauses.append("c.kind = ANY(%s)")
+        params.append(kind)
+    if acknowledged == "true":
+        clauses.append("c.acknowledged_at IS NOT NULL")
+    elif acknowledged == "false":
+        clauses.append("c.acknowledged_at IS NULL")
+    if since is not None:
+        clauses.append("c.detected_at >= %s")
+        params.append(since)
+    if hostname.strip():
+        clauses.append("c.hostname = %s")
+        params.append(hostname.strip().lower())
+    if cursor:
+        cursor_at, cursor_id = _parse_cursor(cursor)
+        clauses.append("(c.detected_at, c.id) < (%s, %s)")
+        params.extend([cursor_at, cursor_id])
+    params.append(limit + 1)
+
+    with connection() as conn, conn.cursor() as cur:
+        _require_program(cur, program_id)
+        _cleanup_old_changes(cur)
+        cur.execute(
+            f"""
+            SELECT {CHANGE_COLUMNS}
+            FROM changes c
+            WHERE {' AND '.join(clauses)}
+            ORDER BY c.detected_at DESC, c.id DESC
+            LIMIT %s
+            """,
+            params,
+        )
+        rows = cur.fetchall()
+
+    items = [dict(zip(CHANGE_KEYS, row)) for row in rows[:limit]]
+    next_cursor = None
+    if len(rows) > limit:
+        last = items[-1]
+        next_cursor = f"{last['detected_at'].isoformat()},{last['id']}"
+    return {"items": items, "next_cursor": next_cursor}
+
+
+@router.get(
+    "/programs/{program_id}/changes/counts", response_model=ChangeCountsOut
+)
+def change_counts(program_id: int) -> dict:
+    """Unacknowledged events from the last 7 days, grouped by kind."""
+    with connection() as conn, conn.cursor() as cur:
+        _require_program(cur, program_id)
+        _cleanup_old_changes(cur)
+        cur.execute(
+            """
+            SELECT kind, count(*) FROM changes
+            WHERE program_id = %s
+              AND acknowledged_at IS NULL
+              AND detected_at >= now() - interval '7 days'
+            GROUP BY kind
+            """,
+            (program_id,),
+        )
+        by_kind = {kind: 0 for kind in CHANGE_KINDS}
+        for kind, total in cur.fetchall():
+            by_kind[kind] = total
+    return {"total": sum(by_kind.values()), "by_kind": by_kind}
+
+
+@router.post(
+    "/programs/{program_id}/changes/acknowledge", response_model=ChangeAckOut
+)
+def acknowledge_changes(program_id: int, payload: ChangeAckIn) -> dict:
+    """Acknowledge the given events, or all unacknowledged ones (ids=None)."""
+    clauses: list[str] = [
+        "program_id = %s",
+        "acknowledged_at IS NULL",
+    ]
+    params: list = [program_id]
+    if payload.ids is not None:
+        clauses.append("id = ANY(%s)")
+        params.append(payload.ids)
+    if payload.domain:
+        clauses.append("domain = %s")
+        params.append(payload.domain)
+
+    with connection() as conn, conn.cursor() as cur:
+        _require_program(cur, program_id)
+        cur.execute(
+            f"UPDATE changes SET acknowledged_at = now() "
+            f"WHERE {' AND '.join(clauses)}",
+            params,
+        )
+        acknowledged = cur.rowcount
+    return {"acknowledged": acknowledged}

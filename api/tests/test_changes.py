@@ -386,3 +386,142 @@ def test_service_new_on_existing_host(client, auth, db) -> None:
     # port=80 payload still says https scheme in the helper URL; the service
     # identity is host+port, so this is a second new service.
     assert kinds(db, program_id) == ["service_new", "service_new"]
+
+
+# --- Events API --------------------------------------------------------------
+
+def seed_change(db, program_id, kind="host_new", hostname="www.example.com",
+                domain="example.com", days_ago=0, acknowledged=False):
+    row = db.execute(
+        "INSERT INTO changes "
+        "(program_id, domain, hostname, entity_type, kind, old_value, new_value, "
+        " detected_at, acknowledged_at) "
+        "VALUES (%s, %s, %s, 'host', %s, NULL, %s::jsonb, "
+        "        now() - make_interval(days => %s), "
+        "        CASE WHEN %s THEN now() END) RETURNING id",
+        (program_id, domain, hostname, kind, '{"hostname": "x"}', days_ago,
+         acknowledged),
+    ).fetchone()
+    return row[0]
+
+
+def test_changes_list_filters_and_cursor(client, admin, db) -> None:
+    program_id = make_program(db)
+    seed_change(db, program_id, kind="host_new", days_ago=3)
+    seed_change(db, program_id, kind="service_new", hostname="api.example.com",
+                days_ago=2)
+    seed_change(db, program_id, kind="ips_changed", days_ago=1)
+    seed_change(db, program_id, kind="host_new", days_ago=0, acknowledged=True)
+
+    page1 = admin.get(f"/programs/{program_id}/changes?limit=2").json()
+    assert [i["kind"] for i in page1["items"]] == ["host_new", "ips_changed"]
+    assert page1["next_cursor"]
+
+    from urllib.parse import quote
+
+    page2 = admin.get(
+        f"/programs/{program_id}/changes?limit=2&cursor={quote(page1['next_cursor'], safe='')}"
+    ).json()
+    assert [i["kind"] for i in page2["items"]] == ["service_new", "host_new"]
+    assert page2["next_cursor"] is None
+    ids = [i["id"] for i in page1["items"] + page2["items"]]
+    assert len(set(ids)) == 4
+
+    only_new = admin.get(
+        f"/programs/{program_id}/changes?acknowledged=false&kind=host_new"
+    ).json()
+    assert len(only_new["items"]) == 1
+
+    by_host = admin.get(
+        f"/programs/{program_id}/changes?hostname=api.example.com"
+    ).json()
+    assert [i["kind"] for i in by_host["items"]] == ["service_new"]
+
+
+def test_changes_list_rejects_bad_kind_and_cursor(admin, db) -> None:
+    program_id = make_program(db)
+    assert admin.get(
+        f"/programs/{program_id}/changes?kind=bogus"
+    ).status_code == 400
+    assert admin.get(
+        f"/programs/{program_id}/changes?cursor=not-a-cursor"
+    ).status_code == 400
+    assert admin.get("/programs/999999/changes").status_code == 404
+
+
+def test_changes_counts_group_unacknowledged_last_7_days(admin, db) -> None:
+    program_id = make_program(db)
+    seed_change(db, program_id, kind="host_new", days_ago=1)
+    seed_change(db, program_id, kind="host_new", days_ago=2)
+    seed_change(db, program_id, kind="service_new", days_ago=1)
+    seed_change(db, program_id, kind="ips_changed", days_ago=1, acknowledged=True)
+    seed_change(db, program_id, kind="host_new", days_ago=30)
+
+    body = admin.get(f"/programs/{program_id}/changes/counts").json()
+    assert body["total"] == 3
+    assert body["by_kind"]["host_new"] == 2
+    assert body["by_kind"]["service_new"] == 1
+    assert body["by_kind"]["ips_changed"] == 0
+
+
+def test_changes_acknowledge_ids_and_all(admin, db) -> None:
+    program_id = make_program(db)
+    first = seed_change(db, program_id, kind="host_new")
+    second = seed_change(db, program_id, kind="ips_changed")
+    seed_change(db, program_id, kind="service_new", domain="other.org")
+
+    resp = admin.post(
+        f"/programs/{program_id}/changes/acknowledge", json={"ids": [first]}
+    )
+    assert resp.json() == {"acknowledged": 1}
+
+    resp = admin.post(
+        f"/programs/{program_id}/changes/acknowledge",
+        json={"domain": "example.com"},
+    )
+    assert resp.json() == {"acknowledged": 1}
+
+    remaining = admin.get(f"/programs/{program_id}/changes?acknowledged=false").json()
+    assert [i["id"] for i in remaining["items"]] != [first, second]
+    assert len(remaining["items"]) == 1
+
+    resp = admin.post(
+        f"/programs/{program_id}/changes/acknowledge", json={}
+    )
+    assert resp.json() == {"acknowledged": 1}
+    assert admin.post(
+        "/programs/999999/changes/acknowledge", json={}
+    ).status_code == 404
+
+
+def test_changes_retention_drops_old_events(admin, db) -> None:
+    program_id = make_program(db)
+    seed_change(db, program_id, kind="host_new", days_ago=100)
+    fresh = seed_change(db, program_id, kind="host_new", days_ago=0)
+
+    body = admin.get(f"/programs/{program_id}/changes").json()
+    assert [i["id"] for i in body["items"]] == [fresh]
+
+
+def test_changes_endpoints_require_admin(anon_client, auth, db) -> None:
+    program_id = make_program(db)
+    assert anon_client.get(f"/programs/{program_id}/changes").status_code == 401
+    # The worker token does not satisfy the admin router either.
+    assert anon_client.get(
+        f"/programs/{program_id}/changes", headers=auth
+    ).status_code == 401
+
+
+def test_data_new_filter_and_unacked_flag(admin, db) -> None:
+    program_id = make_program(db)
+    seed_host(db, program_id, resolved=True)
+    seed_change(db, program_id, kind="host_new")
+
+    rows = admin.get("/data?new=true").json()
+    assert [r["hostname"] for r in rows] == ["www.example.com"]
+    assert rows[0]["has_unacked_changes"] is True
+
+    admin.post(f"/programs/{program_id}/changes/acknowledge", json={})
+    assert admin.get("/data?new=true").json() == []
+    rows = admin.get("/data").json()
+    assert rows[0]["has_unacked_changes"] is False

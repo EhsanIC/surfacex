@@ -44,3 +44,7 @@ def database_url() -> str:
 # A host that resolved months ago should not be probed forever. The worker
 # builds its target list from API data, so this window lives here.
 HTTP_DNS_RECENCY_DAYS = int_setting("HTTP_DNS_RECENCY_DAYS", 30)
+
+# Change events older than this are deleted opportunistically by the changes
+# read endpoints (there is no scheduler in the API process).
+CHANGE_EVENT_RETENTION_DAYS = int_setting("CHANGE_EVENT_RETENTION_DAYS", 90)

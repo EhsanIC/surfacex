@@ -133,6 +133,7 @@ class DataRowOut(BaseModel):
     first_seen: datetime
     last_seen: datetime
     is_new: bool = False
+    has_unacked_changes: bool = False
     http: list[DataHttpOut]
 
 
@@ -180,6 +181,46 @@ class HttpServiceOut(BaseModel):
     first_seen: datetime
     last_seen: datetime
     last_checked_at: datetime
+
+
+class ChangeOut(BaseModel):
+    """One row of the change-tracking event log for a program."""
+
+    id: int
+    program_id: int
+    domain: str
+    hostname: str
+    entity_type: str
+    entity_id: int | None
+    kind: str
+    old_value: dict | list | str | int | None = None
+    new_value: dict | list | str | int | None = None
+    job_id: int | None
+    detected_at: datetime
+    acknowledged_at: datetime | None
+
+
+class ChangeListOut(BaseModel):
+    items: list[ChangeOut]
+    next_cursor: str | None = None
+
+
+class ChangeCountsOut(BaseModel):
+    """Unacknowledged event counts for the last 7 days, grouped by kind."""
+
+    total: int
+    by_kind: dict[str, int]
+
+
+class ChangeAckIn(BaseModel):
+    """Acknowledge specific events, or all unacknowledged (ids omitted)."""
+
+    ids: list[int] | None = None
+    domain: str | None = None
+
+
+class ChangeAckOut(BaseModel):
+    acknowledged: int
 
 
 class HttpSummaryOut(BaseModel):

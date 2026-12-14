@@ -55,3 +55,10 @@ PORTS_RECENCY_DAYS = int_setting("PORTS_RECENCY_DAYS", 14)
 
 # Hard cap on rows in one CSV export; larger result sets must narrow filters.
 EXPORT_MAX_ROWS = int_setting("EXPORT_MAX_ROWS", 50000)
+
+# Hard cap on any single request body, in bytes. Worker result payloads for
+# the largest known domains fit comfortably under the default; the cap exists
+# so one huge/garbage payload cannot exhaust API memory.
+MAX_REQUEST_BODY_BYTES = int_setting("MAX_REQUEST_BODY_BYTES", 32 * 1024 * 1024)
+if MAX_REQUEST_BODY_BYTES <= 0:
+    sys.exit("MAX_REQUEST_BODY_BYTES must be greater than 0")

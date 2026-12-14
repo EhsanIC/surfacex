@@ -10,7 +10,7 @@ import io
 from datetime import datetime
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from db import connection
@@ -39,6 +39,7 @@ from schemas import (
     ProgramSettingsIn,
     SubdomainOut,
 )
+from services import rate_limit
 from services.auth import require_admin
 from services.hostnames import in_scope, normalize_hostname, normalize_scope
 from services.search_query import SearchSyntaxError, parse_search_query
@@ -1146,6 +1147,7 @@ def _csv_line(values) -> str:
 
 @router.get("/data/export.csv")
 def export_data_csv(
+    request: Request,
     program_id: int | None = Query(default=None),
     view: str | None = Query(default=None, pattern="^(live|pending|all)$"),
     resolved: bool | None = Query(default=None),
@@ -1164,6 +1166,12 @@ def export_data_csv(
     oversized export fails with a friendly message instead of a truncated
     file. Rows then stream to the client in batches.
     """
+    client_key = request.client.host if request.client else "unknown"
+    if not rate_limit.allow_export(client_key):
+        raise HTTPException(
+            status_code=429,
+            detail="export rate limit exceeded; try again later",
+        )
     parsed = _parse_q(q)
 
     if export_format == "services":

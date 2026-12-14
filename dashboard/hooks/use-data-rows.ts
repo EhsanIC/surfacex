@@ -14,6 +14,7 @@ type UseDataRowsOptions = {
   hasHttp?: boolean | null
   newOnly?: boolean
   port?: number | null
+  query?: string
   search?: string
   limit?: number
   offset?: number
@@ -28,6 +29,7 @@ export function useDataRows({
   hasHttp = null,
   newOnly = false,
   port = null,
+  query = "",
   search = "",
   limit = 50,
   offset = 0,
@@ -69,6 +71,9 @@ export function useDataRows({
       if (port !== null) {
         params.set("port", String(port))
       }
+      if (query.trim()) {
+        params.set("q", query.trim())
+      }
       if (search.trim()) {
         params.set("search", search.trim())
       }
@@ -87,7 +92,7 @@ export function useDataRows({
         }
       }
     },
-    [hasHttp, id, limit, newOnly, offset, port, programId, resolved, search, view]
+    [hasHttp, id, limit, newOnly, offset, port, programId, query, resolved, search, view]
   )
 
   useEffect(() => {

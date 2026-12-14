@@ -1072,7 +1072,8 @@ def list_data_services(
     with connection() as conn, conn.cursor() as cur:
         cur.execute(
             f"""
-            SELECT {HTTP_SERVICE_COLUMNS}, p.name AS program_name
+            SELECT {HTTP_SERVICE_COLUMNS}, h.program_id AS program_id,
+                   p.name AS program_name
             FROM http_services h
             JOIN subdomains s
               ON s.program_id = h.program_id AND s.hostname = h.hostname
@@ -1092,7 +1093,10 @@ def list_data_services(
             params,
         )
         rows = cur.fetchall()
-    return [dict(zip(HTTP_SERVICE_KEYS + ["program_name"], row)) for row in rows]
+    return [
+        dict(zip(HTTP_SERVICE_KEYS + ["program_id", "program_name"], row))
+        for row in rows
+    ]
 
 
 # --- HTTP services --------------------------------------------------------

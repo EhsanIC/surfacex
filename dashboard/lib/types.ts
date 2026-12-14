@@ -209,6 +209,11 @@ export type HttpSummary = {
   last_scan_at: string | null
 }
 
+export type DataService = HttpService & {
+  program_id: number
+  program_name: string
+}
+
 export type HttpSort = "hostname" | "status" | "title" | "tech" | "final_url"
 
 export type Me = {

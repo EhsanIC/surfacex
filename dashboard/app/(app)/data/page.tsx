@@ -10,10 +10,12 @@ import { FormMessage } from "@/components/molecules/form-message"
 import { PageHeader } from "@/components/molecules/page-header"
 import { Pagination } from "@/components/molecules/pagination"
 import { ViewChips } from "@/components/molecules/view-chips"
+import { DataServicesTable } from "@/components/organisms/data-services-table"
 import { DataTable } from "@/components/organisms/data-table"
 import { HostDetailDialog } from "@/components/organisms/host-detail-dialog"
 import { useDataCounts } from "@/hooks/use-data-counts"
 import { useDataRows } from "@/hooks/use-data-rows"
+import { useDataServices } from "@/hooks/use-data-services"
 import { useHostSelection } from "@/hooks/use-host-selection"
 import { usePrograms } from "@/hooks/use-programs"
 import type { DataView } from "@/lib/types"
@@ -79,6 +81,28 @@ function writeNewToUrl(newOnly: boolean) {
   )
 }
 
+function readStoredQuery(): string {
+  return new URLSearchParams(window.location.search).get("q") ?? ""
+}
+
+function serverQuery(): string {
+  return ""
+}
+
+function writeQueryToUrl(query: string) {
+  const params = new URLSearchParams(window.location.search)
+  if (query.trim()) {
+    params.set("q", query.trim())
+  } else {
+    params.delete("q")
+  }
+  window.history.replaceState(
+    null,
+    "",
+    `${window.location.pathname}?${params.toString()}`
+  )
+}
+
 export default function DataPage() {
   const {
     programs,
@@ -92,7 +116,17 @@ export default function DataPage() {
       ? parsed
       : null
   })()
-  const [searchInput, setSearchInput] = useState("")
+  // The search box holds a q-syntax string (free text + tech:/port:/…
+  // terms), shareable via ?q=. Chips compose into the same string below.
+  const urlQuery = useSyncExternalStore(
+    subscribeView,
+    readStoredQuery,
+    serverQuery
+  )
+  const [searchInputOverride, setSearchInputOverride] = useState<
+    string | null
+  >(null)
+  const searchInput = searchInputOverride ?? urlQuery
   const [search, setSearch] = useState("")
   // First-visit default is "live"; a ?view= param wins, then the remembered
   // choice from local storage. User clicks set an override on top of that.
@@ -114,12 +148,14 @@ export default function DataPage() {
   )
   const [newOverride, setNewOverride] = useState<boolean | null>(null)
   const newOnly = newOverride ?? urlNewOnly
+  const [mode, setMode] = useState<"hosts" | "services">("hosts")
 
   // Typing should not fire one request per keystroke.
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setSearch(searchInput)
       setOffset(0)
+      writeQueryToUrl(searchInput)
     }, 300)
 
     return () => window.clearTimeout(timer)
@@ -138,28 +174,54 @@ export default function DataPage() {
     writeNewToUrl(next)
   }
 
+  // One filtering path: the typed query plus chip-generated terms
+  // (New changes -> new:, port input -> port:N) compose a single q string
+  // sent to both views. Program/view remain structural params.
+  const queryString = [
+    search.trim(),
+    portFilter !== null ? `port:${portFilter}` : "",
+    newOnly ? "new:" : "",
+  ]
+    .filter(Boolean)
+    .join(" ")
+  const newCountQuery = [
+    search.trim(),
+    portFilter !== null ? `port:${portFilter}` : "",
+    "new:",
+  ]
+    .filter(Boolean)
+    .join(" ")
+
   const { rows, loading, error, reload } = useDataRows({
     programId,
     view,
-    newOnly,
-    port: portFilter,
-    search,
+    query: queryString,
+    limit: PAGE_SIZE,
+    offset,
+    refreshInterval: 60000,
+  })
+  const {
+    rows: serviceRows,
+    loading: servicesLoading,
+    error: servicesError,
+    reload: reloadServices,
+  } = useDataServices({
+    programId,
+    view,
+    query: queryString,
     limit: PAGE_SIZE,
     offset,
     refreshInterval: 60000,
   })
   const { counts, reload: reloadCounts } = useDataCounts({
     programId,
-    search,
-    port: portFilter,
+    query: queryString,
   })
-  // Hosts with unacknowledged changes under the same program/search filters;
-  // its "all" count is the New-changes chip total.
+  // Hosts with unacknowledged changes under the same other filters; its
+  // "all" count is the New-changes chip total.
   const { counts: newCounts, reload: reloadNewCounts } = useDataCounts({
     programId,
-    search,
-    newOnly: true,
-    port: portFilter,
+    query: newCountQuery,
   })
   const {
     selectedRow,
@@ -186,10 +248,11 @@ export default function DataPage() {
             size="sm"
             onClick={() => {
               void reload()
+              void reloadServices()
               void reloadCounts()
               void reloadNewCounts()
             }}
-            disabled={loading}
+            disabled={mode === "hosts" ? loading : servicesLoading}
           >
             <RefreshCwIcon />
             Refresh
@@ -197,7 +260,11 @@ export default function DataPage() {
         }
       />
 
-      <FormMessage message={programsError ?? error} />
+      <FormMessage
+        message={
+          programsError ?? (mode === "hosts" ? error : servicesError)
+        }
+      />
 
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -206,9 +273,11 @@ export default function DataPage() {
             <Input
               type="search"
               value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-              placeholder="Filter host, CNAME or program"
-              aria-label="Filter data by hostname, CNAME or program"
+              onChange={(event) =>
+                setSearchInputOverride(event.target.value)
+              }
+              placeholder="Search hosts or titles… e.g. tech:wordpress port:443"
+              aria-label="Search hosts and titles (keys: tech:, port:, status:, title:, domain:, new:, cdn:)"
               className="pl-8"
             />
           </div>
@@ -249,25 +318,68 @@ export default function DataPage() {
           </div>
         </div>
 
-        <ViewChips
-          value={view}
-          onChange={handleViewChange}
-          counts={counts}
-          newOnly={newOnly}
-          onNewOnlyChange={handleNewOnlyChange}
-          newCount={newCounts ? newCounts.all : null}
-        />
+        <p className="text-[0.625rem] text-muted-foreground">
+          Keys: tech: port: status: title: domain: new:7d cdn:false — terms
+          combine with AND, quotes supported (e.g. title:&quot;login page&quot;).
+        </p>
 
-        <DataTable
-          rows={rows}
-          loading={loading}
-          filtered={filtered}
-          onSelectHost={selectHost}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <ViewChips
+            value={view}
+            onChange={handleViewChange}
+            counts={counts}
+            newOnly={newOnly}
+            onNewOnlyChange={handleNewOnlyChange}
+            newCount={newCounts ? newCounts.all : null}
+          />
+          <div
+            className="ml-auto flex items-center gap-2"
+            role="group"
+            aria-label="Result type"
+          >
+            <Button
+              size="sm"
+              variant={mode === "hosts" ? "default" : "outline"}
+              aria-pressed={mode === "hosts"}
+              onClick={() => {
+                setMode("hosts")
+                setOffset(0)
+              }}
+            >
+              Hosts
+            </Button>
+            <Button
+              size="sm"
+              variant={mode === "services" ? "default" : "outline"}
+              aria-pressed={mode === "services"}
+              onClick={() => {
+                setMode("services")
+                setOffset(0)
+              }}
+            >
+              Services
+            </Button>
+          </div>
+        </div>
+
+        {mode === "hosts" ? (
+          <DataTable
+            rows={rows}
+            loading={loading}
+            filtered={filtered}
+            onSelectHost={selectHost}
+          />
+        ) : (
+          <DataServicesTable
+            rows={serviceRows}
+            loading={servicesLoading}
+            filtered={filtered}
+          />
+        )}
         <Pagination
           offset={offset}
           limit={PAGE_SIZE}
-          count={rows.length}
+          count={mode === "hosts" ? rows.length : serviceRows.length}
           onPrevious={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
           onNext={() => setOffset(offset + PAGE_SIZE)}
         />
@@ -286,6 +398,7 @@ export default function DataPage() {
         onNext={selectNext}
         onChangesAcknowledged={() => {
           void reload(true)
+          void reloadServices(true)
           void reloadCounts()
           void reloadNewCounts()
         }}

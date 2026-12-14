@@ -232,6 +232,7 @@ class HttpServiceOut(BaseModel):
 class DataServiceOut(HttpServiceOut):
     """One HTTP service row in the cross-program services search view."""
 
+    program_id: int
     program_name: str
 
 

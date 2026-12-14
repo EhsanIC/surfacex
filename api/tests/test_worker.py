@@ -610,6 +610,7 @@ def test_unresolved_dns_result_preserves_the_old_answer(client, auth, db) -> Non
                 {
                     "hostname": "www.example.com",
                     "resolved": False,
+                    "dns_status": "nxdomain",
                     "ips": [],
                     "cname": None,
                 }
@@ -662,6 +663,7 @@ def test_dns_results_count_both_directions(client, auth, db) -> None:
                 {
                     "hostname": "was-resolved.example.com",
                     "resolved": False,
+                    "dns_status": "nxdomain",
                 },
                 {
                     "hostname": "now-resolved.example.com",

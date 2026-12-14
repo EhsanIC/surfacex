@@ -133,11 +133,65 @@ def job_hostnames(job_id: int) -> dict:
     return {"id": job_id, "domain": domain, "hostnames": hostnames}
 
 
+def _baseline_exists(cur, *, program_id: int, domain: str, stage: str) -> bool:
+    """True when this program+domain+stage already completed a baseline run."""
+    cur.execute(
+        "SELECT 1 FROM stage_baselines "
+        "WHERE program_id = %s AND domain = %s AND stage = %s",
+        (program_id, domain, stage),
+    )
+    return cur.fetchone() is not None
+
+
+def _mark_baseline(cur, *, program_id: int, domain: str, stage: str) -> None:
+    cur.execute(
+        "INSERT INTO stage_baselines (program_id, domain, stage) "
+        "VALUES (%s, %s, %s) ON CONFLICT (program_id, domain, stage) DO NOTHING",
+        (program_id, domain, stage),
+    )
+
+
+def _record_change(
+    cur,
+    *,
+    program_id: int,
+    domain: str,
+    hostname: str,
+    entity_type: str,
+    entity_id: int | None,
+    kind: str,
+    old_value: Any,
+    new_value: Any,
+    job_id: int,
+) -> None:
+    """Append one row to the changes log. Caller decides baseline/folding."""
+    cur.execute(
+        """
+        INSERT INTO changes
+            (program_id, domain, hostname, entity_type, entity_id, kind,
+             old_value, new_value, job_id)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        (
+            program_id,
+            domain,
+            hostname,
+            entity_type,
+            entity_id,
+            kind,
+            Json(old_value) if old_value is not None else None,
+            Json(new_value) if new_value is not None else None,
+            job_id,
+        ),
+    )
+
+
 def _store_discovery_results(
     cur,
     *,
     job_id: int,
     program_id: int,
+    domain: str,
     scope: list[str],
     payload: ResultsIn,
 ) -> dict:
@@ -170,7 +224,12 @@ def _store_discovery_results(
 
     raw = dict(payload.raw or {})
     raw["job_id"] = job_id
+    baselined = _baseline_exists(
+        cur, program_id=program_id, domain=domain, stage="subdomains"
+    )
     inserted_new = 0
+    inserted_hosts: list[tuple[int, str, list[str]]] = []
+    sources_by_host = {row["hostname"]: row["sources"] for row in rows}
     if rows:
         # One round trip for the whole batch. On conflict the stored sources
         # are unioned, never replaced. Discovery keeps bumping last_seen.
@@ -188,14 +247,32 @@ def _store_discovery_results(
                 ),
                 last_seen = now(),
                 raw = EXCLUDED.raw
-            RETURNING (xmax = 0) AS inserted
+            RETURNING id, hostname, (xmax = 0) AS inserted
             """,
             (program_id, job_id, Json(raw), Json(rows)),
         )
-        inserted_new = sum(
-            1 for (inserted,) in cur.fetchall() if inserted
-        )
+        for host_id, hostname, inserted in cur.fetchall():
+            if inserted:
+                inserted_hosts.append((host_id, hostname, sources_by_host[hostname]))
+        inserted_new = len(inserted_hosts)
     updated = len(rows) - inserted_new
+
+    # Change tracking: a brand-new host is one host_new event; a first
+    # (baseline) run for this domain stores silently instead.
+    if baselined:
+        for host_id, hostname, host_sources in inserted_hosts:
+            _record_change(
+                cur,
+                program_id=program_id,
+                domain=domain,
+                hostname=hostname,
+                entity_type="host",
+                entity_id=host_id,
+                kind="host_new",
+                old_value=None,
+                new_value={"hostname": hostname, "sources": host_sources},
+                job_id=job_id,
+            )
 
     cur.execute(
         """
@@ -206,6 +283,10 @@ def _store_discovery_results(
         """,
         (found, inserted_new, updated, dropped, job_id),
     )
+    if not baselined:
+        _mark_baseline(
+            cur, program_id=program_id, domain=domain, stage="subdomains"
+        )
 
     return {
         "status": "ok",
@@ -227,9 +308,12 @@ def _store_dns_results(
 ) -> dict:
     """Store DNS answers for a running job without touching discovery state.
 
-    A host that was checked but did not resolve gets ``dns_checked_at`` set and
-    keeps its previous ips/cname/last_resolved_at. A dnsx failure sends no
-    entries at all, so no host is moved to unresolved.
+    Only an explicit NXDOMAIN (``dns_status="nxdomain"``) may flip a host to
+    unresolved; it keeps its previous ips/cname/last_resolved_at. An
+    inconclusive lookup (``dns_status="error"`` — timeout, SERVFAIL, absent
+    from dnsx output, or an older worker) only moves ``dns_checked_at`` and
+    keeps the stored resolved flag and answer untouched. A dnsx failure sends
+    no entries at all, so no host is moved or checked.
     """
     invalid = sum(
         1 for item in payload.dns if normalize_hostname(item.hostname) is None
@@ -248,10 +332,16 @@ def _store_dns_results(
             ignored,
         )
 
+    baselined = _baseline_exists(
+        cur, program_id=program_id, domain=domain, stage="dns"
+    )
+    inserted_hosts: set[str] = set()
     if scoped:
         # DNS normally only resolves hosts discovery already stored. Inserting
         # an unknown in-scope hostname here is still idempotent and keeps the
         # API safe if a host appears between the fetch and the result post.
+        # RETURNING tells us which hosts this ingest created (folding: they
+        # emit no DNS child events from this same job).
         rows = [
             {"hostname": hostname, "sources": ["dns"]}
             for hostname in scoped
@@ -264,39 +354,105 @@ def _store_dns_results(
             FROM jsonb_to_recordset(%s::jsonb)
                 AS r(hostname text, sources text[])
             ON CONFLICT (program_id, hostname) DO NOTHING
+            RETURNING hostname
             """,
             (program_id, job_id, Json(rows)),
         )
+        inserted_hosts = {hostname for (hostname,) in cur.fetchall()}
 
-    existing: dict[str, bool] = {}
+    # hostname -> (id, resolved, ips, cname) as stored before this ingest.
+    existing: dict[str, tuple[int, bool, list[str], str | None]] = {}
     if scoped:
         cur.execute(
             """
-            SELECT hostname, resolved
+            SELECT hostname, id, resolved, ips, cname
             FROM subdomains
             WHERE program_id = %s AND hostname = ANY(%s)
             FOR UPDATE
             """,
             (program_id, list(scoped)),
         )
-        existing = dict(cur.fetchall())
+        existing = {
+            hostname: (host_id, was_resolved, ips or [], old_cname)
+            for hostname, host_id, was_resolved, ips, old_cname in cur.fetchall()
+        }
 
     updates: list[dict] = []
     newly_resolved = 0
     no_longer_resolving = 0
+    # (hostname, kind, old_value, new_value) change events for this ingest.
+    dns_events: list[tuple[str, str, Any, Any]] = []
     for host, entry in scoped.items():
-        was_resolved = existing.get(host)
-        if was_resolved is None:
+        row = existing.get(host)
+        if row is None:
             continue
-        now_resolved = bool(entry.resolved)
-        if now_resolved and not was_resolved:
-            newly_resolved += 1
-        elif was_resolved and not now_resolved:
-            no_longer_resolving += 1
+        host_id, was_resolved, old_ips, old_cname = row
+        status = entry.dns_status or "error"
+        if status == "resolved":
+            target_resolved = True
+            keep_answer = True
+            if not was_resolved:
+                newly_resolved += 1
+        elif status == "nxdomain":
+            target_resolved = False
+            keep_answer = False
+            if was_resolved:
+                no_longer_resolving += 1
+        else:  # inconclusive: keep stored state, only dns_checked_at moves
+            target_resolved = was_resolved
+            keep_answer = False
+
+        if baselined and host not in inserted_hosts and status != "error":
+            new_ips_sorted = sorted(entry.ips or [])
+            if status == "resolved" and not was_resolved:
+                # Becoming resolved folds the IP/cname change into this one
+                # event instead of also emitting ips/cname children.
+                dns_events.append(
+                    (
+                        host,
+                        "host_became_resolved",
+                        {"resolved": False},
+                        {
+                            "resolved": True,
+                            "ips": new_ips_sorted,
+                            "cname": entry.cname,
+                        },
+                    )
+                )
+            elif status == "resolved":
+                if sorted(old_ips or []) != new_ips_sorted:
+                    dns_events.append(
+                        (
+                            host,
+                            "ips_changed",
+                            {"ips": sorted(old_ips or [])},
+                            {"ips": new_ips_sorted},
+                        )
+                    )
+                if old_cname != entry.cname:
+                    dns_events.append(
+                        (
+                            host,
+                            "cname_changed",
+                            {"cname": old_cname},
+                            {"cname": entry.cname},
+                        )
+                    )
+            elif status == "nxdomain" and was_resolved:
+                dns_events.append(
+                    (
+                        host,
+                        "host_became_unresolved",
+                        {"resolved": True, "ips": sorted(old_ips or [])},
+                        {"resolved": False},
+                    )
+                )
+
         updates.append(
             {
                 "hostname": host,
-                "resolved": now_resolved,
+                "resolved": target_resolved,
+                "keep_answer": keep_answer,
                 "ips": entry.ips,
                 "cname": entry.cname,
             }
@@ -308,18 +464,32 @@ def _store_dns_results(
             UPDATE subdomains s
             SET resolved = r.resolved,
                 dns_checked_at = now(),
-                ips = CASE WHEN r.resolved THEN r.ips ELSE s.ips END,
-                cname = CASE WHEN r.resolved THEN r.cname ELSE s.cname END,
+                ips = CASE WHEN r.keep_answer THEN r.ips ELSE s.ips END,
+                cname = CASE WHEN r.keep_answer THEN r.cname ELSE s.cname END,
                 last_resolved_at = CASE
-                    WHEN r.resolved THEN now()
+                    WHEN r.keep_answer AND r.resolved THEN now()
                     ELSE s.last_resolved_at
                 END
             FROM jsonb_to_recordset(%s::jsonb)
-                AS r(hostname text, resolved boolean,
+                AS r(hostname text, resolved boolean, keep_answer boolean,
                      ips text[], cname text)
             WHERE s.program_id = %s AND s.hostname = r.hostname
             """,
             (Json(updates), program_id),
+        )
+
+    for hostname, kind, old_value, new_value in dns_events:
+        _record_change(
+            cur,
+            program_id=program_id,
+            domain=domain,
+            hostname=hostname,
+            entity_type="host",
+            entity_id=existing[hostname][0],
+            kind=kind,
+            old_value=old_value,
+            new_value=new_value,
+            job_id=job_id,
         )
 
     raw = payload.raw or {}
@@ -337,6 +507,10 @@ def _store_dns_results(
         """,
         (newly_resolved, no_longer_resolving, error, job_id),
     )
+    # A failed dnsx run, or one that checked nobody, learned nothing — it
+    # must not consume the quiet baseline run for this domain.
+    if not baselined and error is None and existing:
+        _mark_baseline(cur, program_id=program_id, domain=domain, stage="dns")
 
     return {
         "status": "ok",
@@ -496,24 +670,120 @@ def _store_http_results(
     checked_hosts = _checked_hostnames(raw_http, domain, scope)
     probed_ports = _probed_ports(raw_http)
 
-    rows = [
-        {
-            "hostname": entry.hostname,
-            "port": entry.port,
-            "scheme": entry.scheme,
-            "url": entry.url,
-            "final_url": entry.final_url,
-            "status_code": entry.status_code,
-            "title": entry.title,
-            "tech": entry.tech,
-            "headers": entry.headers,
-            "favicon": entry.favicon,
-            "body_hash": entry.body_hash,
-            "content_length": entry.content_length,
-            "signature": entry.signature,
-        }
-        for entry in scoped.values()
-    ]
+    # Change tracking state. Events/debounce only apply to a completed run
+    # after this domain's baseline; an incomplete (cancelled/timed-out) run
+    # stores positive evidence but must not advance debounce or emit events.
+    baselined = _baseline_exists(
+        cur, program_id=program_id, domain=domain, stage="http"
+    )
+    track_changes = baselined and completed
+
+    # Existing rows keyed by (hostname, port):
+    # (id, status_code, title, tech, pending_title, pending_tech)
+    existing_http: dict[tuple[str, int], tuple] = {}
+    if scoped:
+        cur.execute(
+            """
+            SELECT id, hostname, port, status_code, title, tech,
+                   pending_title, pending_tech
+            FROM http_services
+            WHERE program_id = %s AND hostname = ANY(%s)
+            FOR UPDATE
+            """,
+            (program_id, sorted({entry.hostname for entry in scoped.values()})),
+        )
+        for row in cur.fetchall():
+            existing_http[(row[1], row[2])] = (
+                row[0],
+                row[3],
+                row[4],
+                row[5] or [],
+                row[6],
+                row[7] or [],
+            )
+
+    # (key, hostname, kind, old_value, new_value); entity ids resolved after
+    # the upsert so brand-new services can reference their new row id.
+    http_events: list[tuple[tuple[str, int], str, str, Any, Any]] = []
+    rows = []
+    for entry in scoped.values():
+        key = (entry.hostname, entry.port)
+        old = existing_http.get(key)
+        eff_title, eff_tech = entry.title, entry.tech
+        pending_title: str | None = None
+        pending_tech: list[str] = []
+
+        if old is not None and baselined and not completed:
+            # Inconclusive run: keep confirmed values and debounce state.
+            eff_title = old[2]
+            eff_tech = old[3]
+            pending_title = old[4]
+            pending_tech = old[5]
+        elif track_changes and old is not None:
+            _id, old_status, old_title, old_tech, old_pending_title, old_pending_tech = old
+
+            if entry.status_code != old_status:
+                http_events.append(
+                    (key, entry.hostname, "service_status_changed",
+                     {"status_code": old_status}, {"status_code": entry.status_code})
+                )
+
+            # Title debounce: a different title only replaces the stored one
+            # (and emits) after the same new title is seen twice in a row.
+            # A vanished title (None) cannot be pended distinct from "no
+            # pending", so it promotes immediately.
+            if entry.title != old_title:
+                if entry.title is not None and entry.title == old_pending_title:
+                    http_events.append(
+                        (key, entry.hostname, "service_title_changed",
+                         {"title": old_title}, {"title": entry.title})
+                    )
+                elif entry.title is None:
+                    http_events.append(
+                        (key, entry.hostname, "service_title_changed",
+                         {"title": old_title}, {"title": None})
+                    )
+                else:
+                    eff_title = old_title
+                    pending_title = entry.title
+
+            # Tech debounce, compared order-insensitively like titles. An
+            # empty candidate list cannot be pended (it equals "no pending"
+            # in the column default), so it promotes immediately.
+            if sorted(entry.tech) != sorted(old_tech):
+                if entry.tech and sorted(entry.tech) == sorted(old_pending_tech):
+                    http_events.append(
+                        (key, entry.hostname, "service_tech_changed",
+                         {"tech": sorted(old_tech)}, {"tech": sorted(entry.tech)})
+                    )
+                elif not entry.tech:
+                    http_events.append(
+                        (key, entry.hostname, "service_tech_changed",
+                         {"tech": sorted(old_tech)}, {"tech": []})
+                    )
+                else:
+                    eff_tech = old_tech
+                    pending_tech = sorted(entry.tech)
+
+        rows.append(
+            {
+                "hostname": entry.hostname,
+                "port": entry.port,
+                "scheme": entry.scheme,
+                "url": entry.url,
+                "final_url": entry.final_url,
+                "status_code": entry.status_code,
+                "title": eff_title,
+                "tech": eff_tech,
+                "headers": entry.headers,
+                "favicon": entry.favicon,
+                "body_hash": entry.body_hash,
+                "content_length": entry.content_length,
+                "signature": entry.signature,
+                "pending_title": pending_title,
+                "pending_tech": pending_tech,
+            }
+        )
 
     inserted_new = 0
     if rows:
@@ -522,16 +792,19 @@ def _store_http_results(
             INSERT INTO http_services
                 (program_id, hostname, port, scheme, url, final_url,
                  status_code, title, tech, headers, favicon, body_hash,
-                 content_length, signature, first_seen_job_id, last_job_id)
+                 content_length, signature, pending_title, pending_tech,
+                 first_seen_job_id, last_job_id)
             SELECT %s, r.hostname, r.port, r.scheme, r.url, r.final_url,
                    r.status_code, r.title, r.tech, r.headers::jsonb,
                    r.favicon, r.body_hash, r.content_length, r.signature,
+                   r.pending_title, r.pending_tech,
                    %s, %s
             FROM jsonb_to_recordset(%s::jsonb) AS r(
                 hostname text, port integer, scheme text, url text,
                 final_url text, status_code integer, title text,
                 tech text[], headers jsonb, favicon text, body_hash text,
-                content_length integer, signature text)
+                content_length integer, signature text,
+                pending_title text, pending_tech text[])
             ON CONFLICT (program_id, hostname, port) DO UPDATE SET
                 scheme = EXCLUDED.scheme,
                 url = EXCLUDED.url,
@@ -557,6 +830,8 @@ def _store_http_results(
                 status_code = EXCLUDED.status_code,
                 title = EXCLUDED.title,
                 tech = EXCLUDED.tech,
+                pending_title = EXCLUDED.pending_title,
+                pending_tech = EXCLUDED.pending_tech,
                 headers = EXCLUDED.headers,
                 favicon = EXCLUDED.favicon,
                 body_hash = EXCLUDED.body_hash,
@@ -576,11 +851,39 @@ def _store_http_results(
                 last_job_id = EXCLUDED.last_job_id,
                 failed_checks = 0,
                 stale = false
-            RETURNING (xmax = 0) AS inserted
+            RETURNING id, hostname, port, (xmax = 0) AS inserted
             """,
             (program_id, job_id, job_id, Json(rows)),
         )
-        inserted_new = sum(1 for (inserted,) in cur.fetchall() if inserted)
+        returned = cur.fetchall()
+        inserted_new = sum(1 for (_id, _h, _p, inserted) in returned if inserted)
+        if track_changes:
+            ids_by_key = {(h, p): i for (i, h, p, _ins) in returned}
+            inserted_keys = {
+                (h, p) for (_i, h, p, inserted) in returned if inserted
+            }
+            for key in inserted_keys:
+                svc_id = ids_by_key[key]
+                entry = scoped[key]
+                http_events.append(
+                    (key, entry.hostname, "service_new", None,
+                     {"port": entry.port, "status_code": entry.status_code,
+                      "title": entry.title, "tech": sorted(entry.tech)})
+                )
+            for key, hostname, kind, old_value, new_value in http_events:
+                entity_id = existing_http[key][0] if key in existing_http else ids_by_key.get(key)
+                _record_change(
+                    cur,
+                    program_id=program_id,
+                    domain=domain,
+                    hostname=hostname,
+                    entity_type="service",
+                    entity_id=entity_id,
+                    kind=kind,
+                    old_value=old_value,
+                    new_value=new_value,
+                    job_id=job_id,
+                )
 
     if completed and checked_hosts and probed_ports:
         # Only a host the run actually probed, on a port the run actually
@@ -649,6 +952,10 @@ def _store_http_results(
             job_id,
         ),
     )
+    # Only a completed run that actually checked hosts consumes the quiet
+    # baseline; a tool failure or "run DNS first" zero-check run does not.
+    if not baselined and completed and checked > 0:
+        _mark_baseline(cur, program_id=program_id, domain=domain, stage="http")
 
     return {
         "status": "ok",
@@ -746,6 +1053,7 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
                     cur,
                     job_id=job_id,
                     program_id=program_id,
+                    domain=domain,
                     scope=scope,
                     payload=payload,
                 )

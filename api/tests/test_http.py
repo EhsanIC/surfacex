@@ -206,10 +206,30 @@ def test_same_host_and_port_updates_one_row_and_keeps_previous_title(
         (program_id,),
     ).fetchone()[0]
 
+    # Title changes are debounced (change tracking): the first run with a
+    # new title only pends it, the second consecutive run promotes it.
     second_job = make_job(db, program_id)
     second = payload([service(title="New title")], checked=1)
     response = client.post(
         f"/worker/jobs/{second_job}/results", headers=auth, json=second
+    )
+
+    assert response.json()["new"] == 0
+    assert response.json()["updated"] == 1
+    rows = http_rows(db, program_id)
+    assert len(rows) == 1
+    assert rows[0][6] == "Old title"
+    assert rows[0][11] is None
+    pending = db.execute(
+        "SELECT pending_title FROM http_services WHERE program_id = %s",
+        (program_id,),
+    ).fetchone()[0]
+    assert pending == "New title"
+
+    third_job = make_job(db, program_id)
+    third = payload([service(title="New title")], checked=1)
+    response = client.post(
+        f"/worker/jobs/{third_job}/results", headers=auth, json=third
     )
 
     assert response.json()["new"] == 0
@@ -711,13 +731,16 @@ def test_latest_http_job_marks_new_and_changed(client, admin, auth, db) -> None:
         ),
     )
 
+    # a.example.com changes status (immediate) and title (debounced: the
+    # stored title only promotes on the second consecutive run, so the
+    # latest-job "changed" marker here is driven by the status change).
     second_job = make_job(db, program_id)
     client.post(
         f"/worker/jobs/{second_job}/results",
         headers=auth,
         json=payload(
             [
-                service(hostname="a.example.com", title="Alpha v2"),
+                service(hostname="a.example.com", title="Alpha v2", status_code=503),
                 service(hostname="c.example.com", title="Gamma"),
             ],
             checked=3,

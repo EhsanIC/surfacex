@@ -8,6 +8,7 @@ export type Program = {
   live_count?: number
   ports_authorized: boolean
   port_profile: string
+  tls_enabled: boolean
 }
 
 export type JobStatus = "pending" | "running" | "done" | "failed"
@@ -51,7 +52,18 @@ export type Subdomain = {
   is_new: boolean
 }
 
-export type DataHttpService = {
+export type TlsFields = {
+  tls_subject_dn: string | null
+  tls_issuer_dn: string | null
+  tls_sans: string[]
+  tls_not_before: string | null
+  tls_not_after: string | null
+  tls_fingerprint_sha256: string | null
+  tls_self_signed: boolean
+  tls_mismatched: boolean
+}
+
+export type DataHttpService = TlsFields & {
   port: number
   scheme: string
   url: string
@@ -81,6 +93,7 @@ export type ChangeKind =
   | "service_title_changed"
   | "service_tech_changed"
   | "port_new"
+  | "cert_changed"
 
 export type Change = {
   id: number
@@ -156,7 +169,7 @@ export type DnsSummary = {
   last_error: string | null
 }
 
-export type HttpService = {
+export type HttpService = TlsFields & {
   id: number
   hostname: string
   port: number

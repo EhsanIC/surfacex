@@ -98,6 +98,25 @@ function PortsByIp({ row }: { row: DataRow }) {
   )
 }
 
+function tlsExpiryDays(service: DataHttpService): number | null {
+  if (!service.tls_not_after) {
+    return null
+  }
+  const expires = new Date(service.tls_not_after)
+  if (Number.isNaN(expires.getTime())) {
+    return null
+  }
+  return Math.ceil((expires.getTime() - Date.now()) / 86_400_000)
+}
+
+function hasTls(service: DataHttpService): boolean {
+  return Boolean(
+    service.tls_subject_dn ||
+      service.tls_fingerprint_sha256 ||
+      service.tls_sans.length > 0
+  )
+}
+
 function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-0.5">
@@ -111,6 +130,7 @@ function DetailRow({ label, children }: { label: string; children: React.ReactNo
 
 function ServiceDetail({ service }: { service: DataHttpService }) {
   const headers = Object.entries(service.headers ?? {})
+  const expiryDays = tlsExpiryDays(service)
   return (
     <details className="group border p-3">
       <summary className="flex cursor-pointer flex-wrap items-center gap-2 marker:content-none">
@@ -124,6 +144,19 @@ function ServiceDetail({ service }: { service: DataHttpService }) {
         {service.wildcard ? <Badge variant="muted">Wildcard</Badge> : null}
         {service.redirects_to_sibling ? (
           <Badge variant="outline">Redirects to sibling</Badge>
+        ) : null}
+        {service.tls_self_signed ? (
+          <Badge variant="warning">Self-signed cert</Badge>
+        ) : null}
+        {service.tls_mismatched ? (
+          <Badge variant="destructive">Cert name mismatch</Badge>
+        ) : null}
+        {expiryDays !== null && expiryDays < 0 ? (
+          <Badge variant="destructive">Cert expired</Badge>
+        ) : expiryDays !== null && expiryDays < 14 ? (
+          <Badge variant="destructive">Expires in {expiryDays}d</Badge>
+        ) : expiryDays !== null && expiryDays < 30 ? (
+          <Badge variant="warning">Expires in {expiryDays}d</Badge>
         ) : null}
       </summary>
       <div className="mt-3 space-y-3">
@@ -149,6 +182,43 @@ function ServiceDetail({ service }: { service: DataHttpService }) {
             <span className="font-mono break-all">{service.favicon ?? "—"}</span>
           </DetailRow>
         </dl>
+        {hasTls(service) ? (
+          <div>
+            <p className="mb-1 text-[0.625rem] tracking-wide text-muted-foreground uppercase">
+              TLS certificate
+            </p>
+            <dl className="grid grid-cols-2 gap-3">
+              <DetailRow label="Subject">
+                <span className="break-all">{service.tls_subject_dn ?? "—"}</span>
+              </DetailRow>
+              <DetailRow label="Issuer">
+                <span className="break-all">{service.tls_issuer_dn ?? "—"}</span>
+              </DetailRow>
+              <DetailRow label="SANs">
+                <span className="font-mono break-all">
+                  {service.tls_sans.length > 0
+                    ? service.tls_sans.join(", ")
+                    : "—"}
+                </span>
+              </DetailRow>
+              <DetailRow label="Valid">
+                {formatDate(service.tls_not_before)} →{" "}
+                {formatDate(service.tls_not_after)}
+                {expiryDays !== null
+                  ? ` (${expiryDays < 0 ? "expired" : `expires in ${expiryDays}d`})`
+                  : ""}
+              </DetailRow>
+              <DetailRow label="SHA-256 fingerprint">
+                <span
+                  className="font-mono break-all"
+                  title={service.tls_fingerprint_sha256 ?? undefined}
+                >
+                  {service.tls_fingerprint_sha256 ?? "—"}
+                </span>
+              </DetailRow>
+            </dl>
+          </div>
+        ) : null}
         {headers.length > 0 ? (
           <div>
             <p className="mb-1 text-[0.625rem] tracking-wide text-muted-foreground uppercase">

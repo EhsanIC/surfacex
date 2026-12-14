@@ -353,6 +353,7 @@ export function ProgramDetail({ programId }: { programId: number }) {
             enabledStages={program.enabled_stages}
             portsAuthorized={program.ports_authorized}
             portProfile={program.port_profile}
+            tlsEnabled={program.tls_enabled}
             onUpdated={handleScopeUpdated}
           />
         </DialogContent>

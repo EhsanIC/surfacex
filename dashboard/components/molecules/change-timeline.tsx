@@ -17,6 +17,7 @@ const KIND_LABELS: Record<ChangeKind, string> = {
   service_title_changed: "Title changed",
   service_tech_changed: "Technologies changed",
   port_new: "New port",
+  cert_changed: "Certificate changed",
 }
 
 function kindVariant(
@@ -35,6 +36,7 @@ function kindVariant(
     case "service_status_changed":
     case "service_title_changed":
     case "service_tech_changed":
+    case "cert_changed":
       return "warning"
     default:
       return "muted"
@@ -69,6 +71,12 @@ function formatChange(change: Change): string {
   const newRecord = asRecord(change.new_value)
 
   switch (change.kind) {
+    case "cert_changed": {
+      const oldSans = oldRecord ? asStringList(oldRecord.sans) : []
+      const newSans = newRecord ? asStringList(newRecord.sans) : []
+      const subject = displayValue(newRecord?.subject_dn)
+      return `${subject !== "—" ? `${subject} · ` : ""}SANs ${oldSans.join(", ") || "—"} → ${newSans.join(", ") || "—"}`
+    }
     case "port_new": {
       const ip = displayValue(newRecord?.ip)
       const port = displayValue(newRecord?.port)

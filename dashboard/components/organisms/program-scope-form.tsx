@@ -32,6 +32,7 @@ type ProgramScopeFormProps = {
   enabledStages: string[]
   portsAuthorized: boolean
   portProfile: string
+  tlsEnabled: boolean
   onUpdated: () => void | Promise<void>
 }
 
@@ -45,6 +46,7 @@ export function ProgramScopeForm({
   enabledStages,
   portsAuthorized,
   portProfile,
+  tlsEnabled,
   onUpdated,
 }: ProgramScopeFormProps) {
   const [value, setValue] = useState(() => toText(scope))
@@ -53,6 +55,7 @@ export function ProgramScopeForm({
   const [success, setSuccess] = useState<string | null>(null)
   const [authorized, setAuthorized] = useState(portsAuthorized)
   const [profile, setProfile] = useState(portProfile)
+  const [tlsOn, setTlsOn] = useState(tlsEnabled)
   const [savingPorts, setSavingPorts] = useState(false)
   const [portsError, setPortsError] = useState<string | null>(null)
   const [portsSuccess, setPortsSuccess] = useState<string | null>(null)
@@ -98,11 +101,13 @@ export function ProgramScopeForm({
           body: JSON.stringify({
             ports_authorized: authorized,
             port_profile: profile,
+            tls_enabled: tlsOn,
           }),
         }
       )
       setAuthorized(updated.ports_authorized)
       setProfile(updated.port_profile)
+      setTlsOn(updated.tls_enabled)
       setPortsSuccess("Port settings updated.")
       await onUpdated()
     } catch (cause) {
@@ -186,6 +191,26 @@ export function ProgramScopeForm({
               <FieldDescription>
                 Only enable after confirming the program allows port
                 scanning. Turning this off disables the Ports stage.
+              </FieldDescription>
+            </Field>
+            <Field>
+              <label
+                htmlFor="program-tls-enabled"
+                className="flex items-center gap-2 text-xs font-medium"
+              >
+                <input
+                  id="program-tls-enabled"
+                  type="checkbox"
+                  checked={tlsOn}
+                  onChange={(event) => setTlsOn(event.target.checked)}
+                  className="size-3.5 accent-primary"
+                />
+                Grab TLS certificates during HTTP probes
+              </label>
+              <FieldDescription>
+                Stores the leaf certificate (issuer, SANs, expiry) from the
+                handshake httpx already makes. In-scope SANs become new
+                hosts tagged with source “tls”.
               </FieldDescription>
             </Field>
             <Field>

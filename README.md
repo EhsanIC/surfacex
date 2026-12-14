@@ -207,6 +207,20 @@ rate/timeout/concurrency from env vars:
   into `host_new` for hosts first seen since the last ports run), with the
   first completed run per domain as a quiet baseline.
 
+### Search syntax
+
+The Data page search box (and `GET /data?q=…`) accepts Shodan-style terms,
+all ANDed: `tech:wordpress`, `port:443` (HTTP service port *or* open port),
+`status:200`, `title:login`, `domain:example.com`, `new:7d` (or bare `new:`
+for unacknowledged changes at any age), `cdn:false`. Bare words search
+hostnames, CNAMEs, program names and service titles; double quotes keep
+phrases together (`title:"login page"`). Invalid syntax returns a friendly
+message listing the keys. The same syntax drives the hosts list, the
+counts, the services view (`/data/services`), the program HTTP list and the
+CSV export (`/data/export.csv`, streamed, formula-escaped, capped by
+`EXPORT_MAX_ROWS`). There is no `finding:` key yet — no findings are
+collected.
+
 ### Configuration
 
 | Variable | Used by | Purpose |
@@ -218,6 +232,7 @@ rate/timeout/concurrency from env vars:
 | `CHANGE_EVENT_RETENTION_DAYS` | API | Days change events are kept before deletion (default 90) |
 | `HTTP_DNS_RECENCY_DAYS` | API | Only hostnames resolved within this many days are eligible for HTTP (default 30) |
 | `PORTS_RECENCY_DAYS` | API | IPs port-scanned within this many days at the current profile are skipped (default 14) |
+| `EXPORT_MAX_ROWS` | API | Max rows in one CSV export; larger result sets must narrow filters (default 50000) |
 | `ADMIN_USERNAME` | API | Single dashboard admin username |
 | `ADMIN_PASSWORD` | API | Single dashboard admin password |
 | `SESSION_SECRET` | API | Signs the dashboard login cookie |
@@ -299,6 +314,7 @@ Active scanning stages should always run from a machine you control, never from 
 - [ ] Opt-in vulnerability checks
 - [ ] DNS brute force with wildcard filtering
 - [ ] c99 manual import
+- [x] Search syntax across hosts/services (tech/port/status/title/domain/new/cdn) with CSV export
 - [ ] Telegram alerts (new or changed hosts and services)
 - [ ] Scheduled scans
 

@@ -20,7 +20,7 @@ Each new stage writes to the shared tables (host, service, finding) and records 
 ## 3. Automation (after that)
 
 - [ ] Telegram alerts driven by change tracking (new host, new open port, new critical finding)
-- [ ] Search and filters across all data (tech, port, title, finding)
+- [x] Search and filters across all data (tech, port, title, status, domain, new, cdn; finding deferred until a findings collector exists)
 
 ## 4. Only when needed
 

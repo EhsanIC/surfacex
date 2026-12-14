@@ -22,7 +22,7 @@ AUTH = {"x-worker-token": WORKER_TOKEN}
 ADMIN_USERNAME = "admin"
 ADMIN_PASSWORD = "test-password"
 SESSION_SECRET = "test-session-secret"
-ALLOWED_ORIGINS = "http://localhost:3000"
+CORS_ALLOWED_ORIGINS = "http://localhost:3000"
 DEMO_USERNAME = "demo"
 DEMO_PASSWORD = "test-demo-password"
 
@@ -101,7 +101,7 @@ def _configure_env(test_database_url: str) -> None:
     os.environ["ADMIN_USERNAME"] = ADMIN_USERNAME
     os.environ["ADMIN_PASSWORD"] = ADMIN_PASSWORD
     os.environ["SESSION_SECRET"] = SESSION_SECRET
-    os.environ["ALLOWED_ORIGINS"] = ALLOWED_ORIGINS
+    os.environ["CORS_ALLOWED_ORIGINS"] = CORS_ALLOWED_ORIGINS
     # Keep a demo account from a local api/.env out of the test run. Tests that
     # exercise it opt in by monkeypatching services.auth.DEMO_MODE.
     os.environ["DEMO_MODE"] = "false"

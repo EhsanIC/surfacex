@@ -77,10 +77,13 @@ def test_security_headers_present(client) -> None:
 def test_cors_allows_only_the_configured_origin(client) -> None:
     allowed = client.get("/health", headers={"Origin": "http://localhost:3000"})
     assert allowed.headers.get("access-control-allow-origin") == "http://localhost:3000"
+    assert "origin" in allowed.headers.get("vary", "").lower()
+    # Credentials are never needed cross-origin (the browser only calls the
+    # same-origin rewrite), so the header must stay absent.
+    assert "access-control-allow-credentials" not in allowed.headers
 
     evil = client.get("/health", headers={"Origin": "https://evil.example"})
-    assert evil.headers.get("access-control-allow-origin") != "https://evil.example"
-    assert evil.headers.get("access-control-allow-origin") != "*"
+    assert "access-control-allow-origin" not in evil.headers
 
     preflight = client.options(
         "/programs",
@@ -90,19 +93,113 @@ def test_cors_allows_only_the_configured_origin(client) -> None:
         },
     )
     assert preflight.status_code == 400
-    assert preflight.headers.get("access-control-allow-origin") != "https://evil.example"
+    assert "access-control-allow-origin" not in preflight.headers
 
 
-def test_allowed_origins_drops_wildcard_and_trailing_slash(monkeypatch) -> None:
+def test_cors_preflight_returns_only_the_configured_methods_and_headers(client) -> None:
+    preflight = client.options(
+        "/programs",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+
+    assert preflight.status_code == 200
+    assert preflight.headers["access-control-allow-origin"] == "http://localhost:3000"
+    assert "origin" in preflight.headers.get("vary", "").lower()
+    methods = {
+        method.strip()
+        for method in preflight.headers["access-control-allow-methods"].split(",")
+    }
+    assert methods == {"GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"}
+    # Only Content-Type is configured; Starlette adds the CORS-safelisted
+    # request headers (Accept, Accept-Language, Content-Language) itself.
+    # Nothing requested is reflected beyond that fixed set.
+    assert {
+        header.strip()
+        for header in preflight.headers["access-control-allow-headers"].split(",")
+    } == {"Accept", "Accept-Language", "Content-Language", "Content-Type"}
+    assert preflight.headers["access-control-max-age"] == "600"
+    assert "access-control-allow-credentials" not in preflight.headers
+
+    # Methods the API does not use from the browser are refused...
+    patch = client.options(
+        "/programs",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "PATCH",
+        },
+    )
+    assert patch.status_code == 400
+
+    # ...and so are arbitrary requested headers (nothing is reflected).
+    evil_header = client.options(
+        "/programs",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "x-evil-header",
+        },
+    )
+    assert evil_header.status_code == 400
+
+
+def test_cors_request_without_origin_is_unaffected(client) -> None:
+    # curl and the worker send no Origin: CORS must not touch them.
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert "access-control-allow-origin" not in response.headers
+
+
+def test_cors_origins_parsing_normalizes_and_denies_by_default() -> None:
     import main
 
-    monkeypatch.setenv(
-        "ALLOWED_ORIGINS", "*, https://app.vercel.app/, http://localhost:3000"
-    )
-    assert main._allowed_origins() == [
-        "https://app.vercel.app",
-        "http://localhost:3000",
+    assert main._parse_cors_allowed_origins("") == []
+    assert main._parse_cors_allowed_origins("  , ,  ") == []
+    assert main._parse_cors_allowed_origins(
+        " https://EXAMPLE.com:443/, http://localhost:3000, "
+    ) == ["https://example.com", "http://localhost:3000"]
+    # Non-default ports are part of the origin and are kept.
+    assert main._parse_cors_allowed_origins("https://example.com:8443") == [
+        "https://example.com:8443"
     ]
+
+
+def test_cors_origins_rejects_wildcards_and_malformed_entries() -> None:
+    import main
+
+    cases = [
+        ("*", "wildcard"),
+        ("https://*.vercel.app", "wildcard"),
+        ("localhost:3000", "scheme must be http or https"),
+        ("ftp://example.com", "scheme must be http or https"),
+        ("https://example.com/path", "no path"),
+        ("https://example.com/?q=1", "no path"),
+        ("https://user@example.com", "user information"),
+        ("https://example.com:notaport", "invalid port"),
+    ]
+    for raw, reason in cases:
+        with pytest.raises(ValueError) as excinfo:
+            main._parse_cors_allowed_origins(raw)
+        message = str(excinfo.value)
+        assert "CORS_ALLOWED_ORIGINS" in message and raw in message
+        assert reason in message
+
+
+def test_cors_demo_mode_methods_are_read_only() -> None:
+    import main
+
+    assert main._cors_allow_methods(True) == ["GET", "HEAD", "OPTIONS"]
+    assert set(main._cors_allow_methods(False)) == {
+        "GET",
+        "POST",
+        "PUT",
+        "DELETE",
+        "HEAD",
+        "OPTIONS",
+    }
 
 
 # --- body limit and export rate limit ---------------------------------------

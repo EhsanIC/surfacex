@@ -3,6 +3,7 @@
 import logging
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
+from urllib.parse import urlparse
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -29,26 +30,74 @@ def _bool_setting(name: str, default: bool = False) -> bool:
     return raw in {"1", "true", "yes", "on"}
 
 
-def _allowed_origins() -> list[str]:
-    """Exact CORS origins from ALLOWED_ORIGINS; a wildcard is dropped.
+def _parse_cors_allowed_origins(raw: str) -> list[str]:
+    """Parse ``CORS_ALLOWED_ORIGINS`` into an exact-match allowlist.
 
-    ``allow_credentials=True`` must never combine with ``*`` (browsers reject
-    it and it would expose credentialed responses to any site). Origins are
-    matched verbatim after stripping a trailing slash, which is a common
-    copy-paste from a dashboard URL.
+    Comma-separated origins (scheme + host + port). Whitespace and empty
+    entries are ignored and a trailing slash is stripped (a common
+    copy-paste from a dashboard URL). Missing/empty config denies every
+    cross-origin browser request. Wildcards and malformed entries (no
+    http/https scheme, a path/query/fragment, userinfo, a bad port) are
+    startup errors, not silently dropped.
+
+    CORS is a browser policy only — it is **not** a security control for
+    non-browser clients: curl and the worker ignore it entirely, and the
+    worker routes keep requiring the worker token regardless of origins.
     """
-    origins = [
-        origin.strip().rstrip("/")
-        for origin in setting("ALLOWED_ORIGINS").split(",")
-        if origin.strip()
-    ]
-    if "*" in origins:
-        logging.getLogger(__name__).warning(
-            "ALLOWED_ORIGINS contains '*'; ignoring the wildcard "
-            "(credentialed CORS requires exact origins)"
-        )
-        origins = [origin for origin in origins if origin != "*"]
+    origins: list[str] = []
+    for entry in raw.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+
+        def invalid(reason: str) -> ValueError:
+            return ValueError(
+                f"CORS_ALLOWED_ORIGINS entry {entry!r} is invalid: {reason}. "
+                "Expected exact origins like "
+                "'http://localhost:3000,https://app.example.com'."
+            )
+
+        if "*" in entry:
+            raise invalid("wildcards are not supported")
+        candidate = entry.rstrip("/")
+        if any(ch.isspace() for ch in candidate):
+            raise invalid("contains whitespace")
+        parsed = urlparse(candidate)
+        scheme = parsed.scheme.lower()
+        if scheme not in ("http", "https"):
+            raise invalid("scheme must be http or https")
+        if parsed.path or parsed.params or parsed.query or parsed.fragment:
+            raise invalid(
+                "must be an origin (scheme + host + port) with no path, "
+                "query, or fragment"
+            )
+        if parsed.username or parsed.password:
+            raise invalid("must not contain user information")
+        if not parsed.hostname:
+            raise invalid("missing host")
+        try:
+            port = parsed.port
+        except ValueError:
+            raise invalid("invalid port") from None
+        host = parsed.hostname.lower()
+        if ":" in host:  # IPv6 literal: hostname strips the brackets.
+            host = f"[{host}]"
+        default_port = 80 if scheme == "http" else 443
+        netloc = host if port is None or port == default_port else f"{host}:{port}"
+        origins.append(f"{scheme}://{netloc}")
     return origins
+
+
+def _cors_allow_methods(demo_mode: bool) -> list[str]:
+    """Methods allowed for cross-origin browser calls.
+
+    The dashboard's browser client (``lib/api.ts``) uses GET/POST/PUT/
+    DELETE. While the DEMO_MODE demo login is on, cross-origin calls are
+    read-only: GET/HEAD/OPTIONS only, so preflights refuse writes.
+    """
+    if demo_mode:
+        return ["GET", "HEAD", "OPTIONS"]
+    return ["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"]
 
 
 @asynccontextmanager
@@ -85,12 +134,18 @@ app.add_middleware(
     https_only=_secure_cookie,
 )
 
+# CORS is deny-by-default exact-origin matching (see
+# _parse_cors_allowed_origins). Credentials stay off: the dashboard browser
+# only ever calls the same-origin /api/backend rewrite (the session cookie
+# is first-party through Vercel), never the API cross-origin with cookies,
+# so Access-Control-Allow-Credentials is neither needed nor emitted.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_allowed_origins(),
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_parse_cors_allowed_origins(setting("CORS_ALLOWED_ORIGINS")),
+    allow_credentials=False,
+    allow_methods=_cors_allow_methods(_bool_setting("DEMO_MODE")),
+    allow_headers=["Content-Type"],
+    max_age=600,
 )
 
 # Middleware added later wraps earlier ones, so execution order is:

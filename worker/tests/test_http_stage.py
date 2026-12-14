@@ -1,4 +1,4 @@
-from httpx_runner import HttpService, HttpxError, HttpxRun
+from httpx_runner import HttpService, HttpxError, HttpxRun, TlsInfo
 
 from stages.http import run
 
@@ -89,6 +89,45 @@ class TestHttpStage:
         assert payload["raw"]["http"]["status"] == "error"
         assert payload["raw"]["http"]["completed"] is False
         assert "httpx exited 1" in payload["raw"]["http"]["error"]
+
+    def test_tls_info_is_included_when_present(self):
+        tls = TlsInfo(
+            subject_dn="CN=www.example.com",
+            issuer_dn="CN=Example CA",
+            sans=["www.example.com", "*.example.com"],
+            not_before="2026-01-01T00:00:00Z",
+            not_after="2027-01-01T00:00:00Z",
+            fingerprint_sha256="ab" * 32,
+            self_signed=True,
+            mismatched=False,
+        )
+        result = HttpxRun(
+            hostnames=["www.example.com"],
+            services={("www.example.com", 443): service(tls=tls)},
+        )
+
+        payload = run("example.com", ["www.example.com"], FakeRunner(result=result))
+
+        assert payload["http"][0]["tls"] == {
+            "subject_dn": "CN=www.example.com",
+            "issuer_dn": "CN=Example CA",
+            "sans": ["www.example.com", "*.example.com"],
+            "not_before": "2026-01-01T00:00:00Z",
+            "not_after": "2027-01-01T00:00:00Z",
+            "fingerprint_sha256": "ab" * 32,
+            "self_signed": True,
+            "mismatched": False,
+        }
+
+    def test_tls_key_absent_without_cert_data(self):
+        result = HttpxRun(
+            hostnames=["www.example.com"],
+            services={("www.example.com", 443): service()},
+        )
+
+        payload = run("example.com", ["www.example.com"], FakeRunner(result=result))
+
+        assert "tls" not in payload["http"][0]
 
     def test_cancellation_callback_is_forwarded(self):
         result = HttpxRun(hostnames=[], services={})

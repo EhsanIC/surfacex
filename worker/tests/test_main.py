@@ -54,6 +54,7 @@ def settings(**overrides):
         "dnsx_timeout": 30.0,
         "httpx_bin": "httpx",
         "httpx_enabled": True,
+        "httpx_tls_grab": True,
         "httpx_min_version": "1.6.0",
         "httpx_ports": [80, 443],
         "httpx_threads": 50,

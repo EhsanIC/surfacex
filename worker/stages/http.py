@@ -17,7 +17,8 @@ MAX_ERROR_LENGTH = 500
 
 
 def _entry(service) -> dict:
-    return {
+    tls = getattr(service, "tls", None)
+    entry = {
         "hostname": service.hostname,
         "port": service.port,
         "scheme": service.scheme,
@@ -31,6 +32,18 @@ def _entry(service) -> dict:
         "body_hash": service.body_hash,
         "content_length": service.content_length,
     }
+    if tls is not None:
+        entry["tls"] = {
+            "subject_dn": tls.subject_dn,
+            "issuer_dn": tls.issuer_dn,
+            "sans": list(tls.sans),
+            "not_before": tls.not_before,
+            "not_after": tls.not_after,
+            "fingerprint_sha256": tls.fingerprint_sha256,
+            "self_signed": bool(tls.self_signed),
+            "mismatched": bool(tls.mismatched),
+        }
+    return entry
 
 
 def run(domain: str, hostnames: list[str], runner, *, should_stop=None) -> dict:

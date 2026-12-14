@@ -204,6 +204,71 @@ class TestBuildArgs:
         assert "-follow-redirects" not in args
         assert args[args.index("-max-redirects") + 1] == "5"
         assert args[args.index("-rstr") + 1] == "65536"
+        assert "-tls-grab" not in args
+
+    def test_tls_grab_flag_appended_when_enabled(self, tmp_path):
+        args = build_args(
+            binary="httpx",
+            input_path=tmp_path / "hosts.txt",
+            ports=[443],
+            threads=25,
+            rate_limit=50,
+            timeout=8,
+            tls_grab=True,
+        )
+
+        assert args[-1] == "-tls-grab"
+
+
+# Fixture shape verified against httpx/tlsx source (2026 spike): the leaf
+# cert is inlined under "tls" with subject_an SANs and fingerprint_hash.
+TLS_LINE = line(
+    tls={
+        "host": "www.example.com",
+        "port": "443",
+        "probe_status": True,
+        "tls_version": "tls13",
+        "cipher": "TLS_AES_256_GCM_SHA384",
+        "self_signed": False,
+        "mismatched": True,
+        "not_before": "2026-01-01T00:00:00Z",
+        "not_after": "2027-01-01T00:00:00Z",
+        "subject_dn": "CN=www.example.com, O=Example Inc",
+        "subject_cn": "www.example.com",
+        "subject_an": ["www.example.com", "*.example.com", "www.example.com"],
+        "issuer_dn": "CN=Example CA, O=Example CA Inc",
+        "fingerprint_hash": {"sha256": "AB" * 32, "sha1": "CD" * 20},
+        "sni": "www.example.com",
+    }
+)
+
+
+def test_tls_object_is_parsed():
+    services, malformed = parse_httpx_output(TLS_LINE)
+
+    assert malformed == 0
+    tls = services[("www.example.com", 443)].tls
+    assert tls is not None
+    assert tls.subject_dn == "CN=www.example.com, O=Example Inc"
+    assert tls.issuer_dn == "CN=Example CA, O=Example CA Inc"
+    assert tls.sans == ["www.example.com", "*.example.com"]
+    assert tls.not_before == "2026-01-01T00:00:00Z"
+    assert tls.not_after == "2027-01-01T00:00:00Z"
+    assert tls.fingerprint_sha256 == "ab" * 32
+    assert tls.self_signed is False
+    assert tls.mismatched is True
+
+
+def test_tls_absent_or_failed_probe_yields_none():
+    plain, _ = parse_httpx_output(line())
+    assert plain[("www.example.com", 443)].tls is None
+
+    failed, _ = parse_httpx_output(line(tls={"probe_status": False}))
+    assert failed[("www.example.com", 443)].tls is None
+
+    garbage, malformed = parse_httpx_output(line(tls="not-a-dict"))
+    assert malformed == 0
+    assert garbage[("www.example.com", 443)].tls is None
 
 
 def version_result(returncode=0, stdout="", stderr=""):

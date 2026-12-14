@@ -134,6 +134,10 @@ class Settings:
         # Global kill switch: when false, HTTP jobs fail with a clear message
         # instead of probing anything.
         self.httpx_enabled = _bool("HTTPX_ENABLED", True)
+        # Grab leaf-certificate data (-tls-grab) during HTTP probes. Free
+        # (rides the existing handshake) but still gated per program in the
+        # API; this is the worker-side kill-switch half of that gate.
+        self.httpx_tls_grab = _bool("HTTPX_TLS_GRAB", True)
         # Minimum ProjectDiscovery httpx version. Flags and JSON field names
         # shift between releases, so a too-old binary is refused loudly.
         self.httpx_min_version = setting("HTTPX_MIN_VERSION", "1.6.0")

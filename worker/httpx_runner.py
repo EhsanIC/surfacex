@@ -38,6 +38,9 @@ DEFAULT_MAX_REDIRECTS = 5
 DEFAULT_RESPONSE_READ_BYTES = 65536
 
 MAX_TITLE_LENGTH = 300
+MAX_TLS_DN_LENGTH = 2048
+MAX_TLS_SANS = 100
+MAX_TLS_NAME_LENGTH = 253
 MAX_TECH_ITEMS = 20
 MAX_TECH_LENGTH = 64
 MAX_HEADERS = 50
@@ -55,6 +58,20 @@ class HttpxError(Exception):
 
 
 @dataclass
+class TlsInfo:
+    """Leaf certificate facts from httpx ``-tls-grab`` (its ``tls`` object)."""
+
+    subject_dn: str | None = None
+    issuer_dn: str | None = None
+    sans: list[str] = field(default_factory=list)
+    not_before: str | None = None
+    not_after: str | None = None
+    fingerprint_sha256: str | None = None
+    self_signed: bool = False
+    mismatched: bool = False
+
+
+@dataclass
 class HttpService:
     hostname: str
     port: int
@@ -68,6 +85,7 @@ class HttpService:
     favicon: str | None = None
     body_hash: str | None = None
     content_length: int | None = None
+    tls: TlsInfo | None = None
 
 
 @dataclass
@@ -216,6 +234,67 @@ def _should_replace(existing: HttpService, new: HttpService) -> bool:
     return existing.scheme != preferred
 
 
+def _tls_from_json(data: dict) -> TlsInfo | None:
+    """Leaf-certificate facts from httpx's ``tls`` object (``-tls-grab``).
+
+    Field names verified against httpx/tlsx source: SANs are ``subject_an``
+    (``domains`` is the CN+SAN dedup), validity is RFC3339 text, and the
+    sha256 fingerprint lives under ``fingerprint_hash.sha256``. Anything
+    missing or malformed degrades to None fields — TLS data must never
+    fail the HTTP run that carries it.
+    """
+    tls = data.get("tls")
+    if not isinstance(tls, dict) or tls.get("probe_status") is False:
+        return None
+
+    sans: list[str] = []
+    for key in ("subject_an", "domains", "sans"):
+        raw = tls.get(key)
+        if isinstance(raw, list):
+            for item in raw:
+                name = _clean_text(item, MAX_TLS_NAME_LENGTH)
+                if name is not None and name not in sans:
+                    sans.append(name)
+                if len(sans) >= MAX_TLS_SANS:
+                    break
+            if sans:
+                break
+
+    fingerprint = tls.get("fingerprint_hash")
+    sha256 = None
+    if isinstance(fingerprint, dict):
+        value = _clean_text(fingerprint.get("sha256"), MAX_HASH_LENGTH)
+        sha256 = value.lower() if value else None
+
+    subject_dn = _clean_text(tls.get("subject_dn"), MAX_TLS_DN_LENGTH)
+    if subject_dn is None:
+        cn = _clean_text(tls.get("subject_cn"), MAX_TLS_NAME_LENGTH)
+        subject_dn = f"CN={cn}" if cn else None
+    issuer_dn = _clean_text(tls.get("issuer_dn"), MAX_TLS_DN_LENGTH)
+    if issuer_dn is None:
+        cn = _clean_text(tls.get("issuer_cn"), MAX_TLS_NAME_LENGTH)
+        issuer_dn = f"CN={cn}" if cn else None
+
+    info = TlsInfo(
+        subject_dn=subject_dn,
+        issuer_dn=issuer_dn,
+        sans=sans,
+        not_before=_clean_text(tls.get("not_before"), 64),
+        not_after=_clean_text(tls.get("not_after"), 64),
+        fingerprint_sha256=sha256,
+        self_signed=tls.get("self_signed") is True,
+        mismatched=tls.get("mismatched") is True,
+    )
+    if (
+        info.subject_dn is None
+        and info.issuer_dn is None
+        and not info.sans
+        and info.fingerprint_sha256 is None
+    ):
+        return None
+    return info
+
+
 def _service_from_json(data: dict) -> HttpService | None:
     url = _clean_text(data.get("url"), MAX_URL_LENGTH)
     if url is None:
@@ -261,6 +340,7 @@ def _service_from_json(data: dict) -> HttpService | None:
         favicon=_clean_text(data.get("favicon"), MAX_HASH_LENGTH),
         body_hash=_body_hash(data),
         content_length=_content_length(data, headers),
+        tls=_tls_from_json(data),
     )
 
 
@@ -336,15 +416,18 @@ def build_args(
     timeout: int,
     max_redirects: int = DEFAULT_MAX_REDIRECTS,
     response_read_bytes: int = DEFAULT_RESPONSE_READ_BYTES,
+    tls_grab: bool = False,
 ) -> list[str]:
     """The exact httpx argument list. No shell, no string concatenation.
 
     ``-fhr`` follows redirects only when they stay on the same host, so an
     out-of-scope SSO or CDN hop is recorded (Location header) but never
     requested. ``-rstr`` caps how much body is read, which also caps what
-    ``-hash`` hashes.
+    ``-hash`` hashes. ``-tls-grab`` (when enabled) reads the leaf
+    certificate from the handshake the probe already made — no extra
+    requests and no separate TLS stage.
     """
-    return [
+    args = [
         binary,
         "-l",
         str(input_path),
@@ -374,6 +457,9 @@ def build_args(
         "-max-redirects",
         str(max_redirects),
     ]
+    if tls_grab:
+        args.append("-tls-grab")
+    return args
 
 
 def _terminate(proc) -> None:
@@ -407,6 +493,7 @@ class HttpxRunner:
         max_hosts: int = DEFAULT_MAX_HOSTS,
         max_redirects: int = DEFAULT_MAX_REDIRECTS,
         response_read_bytes: int = DEFAULT_RESPONSE_READ_BYTES,
+        tls_grab: bool = False,
         version_runner=subprocess.run,
         popen=subprocess.Popen,
         sleep=time.sleep,
@@ -421,6 +508,7 @@ class HttpxRunner:
         self.max_hosts = max_hosts
         self.max_redirects = max_redirects
         self.response_read_bytes = response_read_bytes
+        self.tls_grab = tls_grab
         self._version_runner = version_runner
         self._popen = popen
         self._sleep = sleep
@@ -553,6 +641,7 @@ class HttpxRunner:
                 timeout=self.timeout,
                 max_redirects=self.max_redirects,
                 response_read_bytes=self.response_read_bytes,
+                tls_grab=self.tls_grab,
             )
 
             with open(out_path, "w", encoding="utf-8") as out, open(
@@ -612,6 +701,7 @@ class HttpxRunner:
 __all__ = [
     "HttpService",
     "HttpxError",
+    "TlsInfo",
     "HttpxRun",
     "HttpxRunner",
     "build_args",

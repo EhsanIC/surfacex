@@ -142,6 +142,10 @@ def process_job(
                 max_hosts=settings.httpx_max_hosts,
                 max_redirects=settings.httpx_max_redirects,
                 response_read_bytes=settings.httpx_response_read_bytes,
+                # Both gates: worker kill-switch and the program's own
+                # tls_enabled flag carried on the job by the API.
+                tls_grab=settings.httpx_tls_grab
+                and bool(job.get("tls_enabled", True)),
             )
             payload = run_http_stage(
                 domain, hostnames, runner, should_stop=should_stop

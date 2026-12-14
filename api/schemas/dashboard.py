@@ -1,7 +1,7 @@
 """Pydantic models for the dashboard: programs, jobs, subdomains, DNS."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -11,7 +11,9 @@ PortProfile = Literal["top100", "top1000", "full"]
 
 class ProgramIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    scope: list[str] = Field(min_length=1)
+    scope: list[Annotated[str, Field(max_length=253)]] = Field(
+        min_length=1, max_length=100
+    )
     ports_authorized: bool = False
     port_profile: PortProfile = "top100"
     tls_enabled: bool = True
@@ -41,7 +43,9 @@ class ProgramSettingsIn(BaseModel):
 class ProgramScopeIn(BaseModel):
     """Full scope replacement from the program page (one domain per line)."""
 
-    domains: list[str] = Field(min_length=1)
+    domains: list[Annotated[str, Field(max_length=253)]] = Field(
+        min_length=1, max_length=100
+    )
 
 
 # The one ordered stage list the chain logic walks. Ports sits after DNS
@@ -56,7 +60,9 @@ class JobIn(BaseModel):
     stage: Literal["subdomains", "dns", "ports", "http"] | None = None
     # ... or a chained request: stages run in the order given, each
     # completion queueing the next. Exactly one of the two must be sent.
-    stages: list[Literal["subdomains", "dns", "ports", "http"]] | None = None
+    stages: list[Literal["subdomains", "dns", "ports", "http"]] | None = Field(
+        default=None, max_length=16
+    )
 
     @model_validator(mode="after")
     def _exactly_one_shape(self):
@@ -268,8 +274,8 @@ class ChangeCountsOut(BaseModel):
 class ChangeAckIn(BaseModel):
     """Acknowledge specific events, or all unacknowledged (ids omitted)."""
 
-    ids: list[int] | None = None
-    domain: str | None = None
+    ids: list[int] | None = Field(default=None, max_length=1000)
+    domain: str | None = Field(default=None, max_length=253)
 
 
 class ChangeAckOut(BaseModel):

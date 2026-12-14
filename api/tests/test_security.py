@@ -158,6 +158,46 @@ def test_connection_retries_transient_checkout_failure(monkeypatch) -> None:
     assert len(sleeps) == 1
 
 
+def test_worker_ingest_rejects_oversized_payloads(client, auth, db) -> None:
+    # One hostname longer than any legal DNS name.
+    too_long = client.post(
+        "/worker/jobs/999999/results",
+        headers=auth,
+        json={
+            "stages_ran": ["subdomains"],
+            "subdomains": [{"hostname": "a" * 300 + ".example.com"}],
+        },
+    )
+    assert too_long.status_code == 422
+
+    # More entries than any real run produces (worker caps runs at 5,000).
+    too_many = client.post(
+        "/worker/jobs/999999/results",
+        headers=auth,
+        json={
+            "stages_ran": ["subdomains"],
+            "subdomains": [
+                {"hostname": f"h{i}.example.com"} for i in range(10_001)
+            ],
+        },
+    )
+    assert too_many.status_code == 422
+
+
+def test_login_and_program_payloads_are_length_capped(admin, anon_client) -> None:
+    assert (
+        anon_client.post(
+            "/auth/login", json={"username": "admin", "password": "x" * 1001}
+        ).status_code
+        == 422
+    )
+    response = admin.post(
+        "/programs",
+        json={"name": "big", "scope": [f"d{i}.example.com" for i in range(101)]},
+    )
+    assert response.status_code == 422
+
+
 def test_connection_does_not_retry_errors_from_the_caller(monkeypatch) -> None:
     fake_conn = _FakeConn(failures_before_success=0)
     fake_pool = _FakePool(fake_conn)

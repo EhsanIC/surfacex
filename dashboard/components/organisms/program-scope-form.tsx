@@ -17,6 +17,8 @@ import {
   FieldGroup,
   FieldLabel,
 } from "@/components/atoms/field"
+import { Select } from "@/components/atoms/select"
+import { Separator } from "@/components/atoms/separator"
 import { Spinner } from "@/components/atoms/spinner"
 import { Textarea } from "@/components/atoms/textarea"
 import { FormMessage } from "@/components/molecules/form-message"
@@ -28,6 +30,8 @@ type ProgramScopeFormProps = {
   programId: number
   scope: string[]
   enabledStages: string[]
+  portsAuthorized: boolean
+  portProfile: string
   onUpdated: () => void | Promise<void>
 }
 
@@ -39,12 +43,19 @@ export function ProgramScopeForm({
   programId,
   scope,
   enabledStages,
+  portsAuthorized,
+  portProfile,
   onUpdated,
 }: ProgramScopeFormProps) {
   const [value, setValue] = useState(() => toText(scope))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
+  const [authorized, setAuthorized] = useState(portsAuthorized)
+  const [profile, setProfile] = useState(portProfile)
+  const [savingPorts, setSavingPorts] = useState(false)
+  const [portsError, setPortsError] = useState<string | null>(null)
+  const [portsSuccess, setPortsSuccess] = useState<string | null>(null)
 
   const domains = value
     .split(/\r?\n/)
@@ -70,6 +81,34 @@ export function ProgramScopeForm({
       setError(errorMessage(cause))
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function handlePortsSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setPortsError(null)
+    setPortsSuccess(null)
+    setSavingPorts(true)
+
+    try {
+      const updated = await apiFetch<Program>(
+        `/programs/${programId}/settings`,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            ports_authorized: authorized,
+            port_profile: profile,
+          }),
+        }
+      )
+      setAuthorized(updated.ports_authorized)
+      setProfile(updated.port_profile)
+      setPortsSuccess("Port settings updated.")
+      await onUpdated()
+    } catch (cause) {
+      setPortsError(errorMessage(cause))
+    } finally {
+      setSavingPorts(false)
     }
   }
 
@@ -113,6 +152,66 @@ export function ProgramScopeForm({
               <Button type="submit" disabled={saving || domains.length === 0}>
                 {saving ? <Spinner /> : <SaveIcon />}
                 {saving ? "Saving…" : "Save scope"}
+              </Button>
+            </Field>
+          </FieldGroup>
+        </form>
+
+        <Separator />
+
+        <form onSubmit={handlePortsSubmit} className="space-y-4">
+          <div className="space-y-1">
+            <p className="text-xs font-medium">Ports stage</p>
+            <p className="text-xs text-muted-foreground">
+              Active scanning of resolved IPs. Authorizing also enables the
+              Ports stage for this program; the worker must additionally run
+              with PORTS_ENABLED=true.
+            </p>
+          </div>
+          <FieldGroup>
+            <Field>
+              <label
+                htmlFor="program-ports-authorized"
+                className="flex items-center gap-2 text-xs font-medium"
+              >
+                <input
+                  id="program-ports-authorized"
+                  type="checkbox"
+                  checked={authorized}
+                  onChange={(event) => setAuthorized(event.target.checked)}
+                  className="size-3.5 accent-primary"
+                />
+                Port scanning is authorized by this program
+              </label>
+              <FieldDescription>
+                Only enable after confirming the program allows port
+                scanning. Turning this off disables the Ports stage.
+              </FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="program-port-profile">
+                Port profile
+              </FieldLabel>
+              <Select
+                id="program-port-profile"
+                value={profile}
+                onChange={(event) => setProfile(event.target.value)}
+                className="h-8"
+              >
+                <option value="top100">Top 100 most common ports</option>
+                <option value="top1000">Top 1000 most common ports</option>
+                <option value="full">Full range (all 65535 ports)</option>
+              </Select>
+              <FieldDescription>
+                Changing the profile re-scans IPs at the next ports run.
+              </FieldDescription>
+            </Field>
+            <FormMessage message={portsError} />
+            <FormMessage message={portsSuccess} variant="success" />
+            <Field>
+              <Button type="submit" disabled={savingPorts}>
+                {savingPorts ? <Spinner /> : <SaveIcon />}
+                {savingPorts ? "Saving…" : "Save port settings"}
               </Button>
             </Field>
           </FieldGroup>

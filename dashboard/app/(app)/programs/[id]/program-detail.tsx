@@ -351,6 +351,8 @@ export function ProgramDetail({ programId }: { programId: number }) {
             programId={program.id}
             scope={program.scope}
             enabledStages={program.enabled_stages}
+            portsAuthorized={program.ports_authorized}
+            portProfile={program.port_profile}
             onUpdated={handleScopeUpdated}
           />
         </DialogContent>

@@ -120,6 +120,15 @@ def test_program_settings_endpoint(admin, db) -> None:
     body = resp.json()
     assert body["ports_authorized"] is True
     assert body["port_profile"] == "top1000"
+    # Authorizing syncs the stage switch on (no other enabled-stage editor).
+    assert "ports" in body["enabled_stages"]
+
+    resp = admin.put(
+        f"/programs/{program_id}/settings",
+        json={"ports_authorized": False, "port_profile": "top100"},
+    )
+    assert resp.json()["ports_authorized"] is False
+    assert "ports" not in resp.json()["enabled_stages"]
 
     assert admin.put(
         "/programs/999999/settings",

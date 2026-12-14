@@ -407,16 +407,39 @@ def replace_program_scope(program_id: int, payload: ProgramScopeIn) -> dict:
     "/programs/{program_id}/settings", response_model=ProgramOut
 )
 def replace_program_settings(program_id: int, payload: ProgramSettingsIn) -> dict:
-    """Ports authorization/profile for a program (ports-specific settings)."""
+    """Ports authorization/profile for a program (ports-specific settings).
+
+    Authorizing also enables the ports stage (and de-authorizing disables
+    it): enabled stages have no other editor, and the queue gate needs both
+    to be true, so keeping them in sync here avoids a trap where a program
+    is authorized but can never queue.
+    """
     with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT enabled_stages FROM programs WHERE id = %s", (program_id,)
+        )
+        existing = cur.fetchone()
+        if existing is None:
+            raise HTTPException(status_code=404, detail="program not found")
+        enabled_stages = list(existing[0] or [])
+        if payload.ports_authorized and "ports" not in enabled_stages:
+            enabled_stages.append("ports")
+        elif not payload.ports_authorized:
+            enabled_stages = [s for s in enabled_stages if s != "ports"]
+
         cur.execute(
             f"""
             UPDATE programs
-            SET ports_authorized = %s, port_profile = %s
+            SET ports_authorized = %s, port_profile = %s, enabled_stages = %s
             WHERE id = %s
             RETURNING {PROGRAM_COLUMNS}
             """,
-            (payload.ports_authorized, payload.port_profile, program_id),
+            (
+                payload.ports_authorized,
+                payload.port_profile,
+                enabled_stages,
+                program_id,
+            ),
         )
         row = cur.fetchone()
     if row is None:

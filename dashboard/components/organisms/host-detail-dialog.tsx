@@ -51,6 +51,53 @@ function serviceVariant(
   return "muted"
 }
 
+function PortsByIp({ row }: { row: DataRow }) {
+  const ports = row.ports ?? []
+  if (ports.length === 0) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        {row.dns_checked_at
+          ? "No open ports recorded for this host yet. Run a Ports job for its "
+          + "IPs (authorized programs only) to scan them."
+          : "Run DNS first, then a Ports job, to scan this host's IPs."}
+      </p>
+    )
+  }
+
+  const byIp = new Map<string, typeof ports>()
+  for (const port of ports) {
+    const group = byIp.get(port.ip) ?? []
+    group.push(port)
+    byIp.set(port.ip, group)
+  }
+
+  return (
+    <div className="space-y-2">
+      {[...byIp.entries()].map(([ip, group]) => (
+        <div key={ip} className="border p-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono text-xs">{ip}</span>
+            {group.some((port) => port.is_cdn) ? (
+              <Badge variant="muted">CDN — web ports only</Badge>
+            ) : null}
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {group.map((port) => (
+              <Badge
+                key={`${port.ip}:${port.port}:${port.protocol}`}
+                variant="outline"
+                title={`First seen ${formatDate(port.first_seen)} · last seen ${formatDate(port.last_seen)}`}
+              >
+                {port.port}/{port.protocol}
+              </Badge>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-0.5">
@@ -321,6 +368,13 @@ export function HostDetailDialog({
                       ))}
                     </div>
                   )}
+
+                  <div className="space-y-3 pt-4">
+                    <h3 className="text-xs font-medium">
+                      Open ports ({(row.ports ?? []).length})
+                    </h3>
+                    <PortsByIp row={row} />
+                  </div>
                 </section>
               </div>
 

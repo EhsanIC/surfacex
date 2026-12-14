@@ -6,11 +6,13 @@ export type Program = {
   created_at: string
   hosts_count?: number
   live_count?: number
+  ports_authorized: boolean
+  port_profile: string
 }
 
 export type JobStatus = "pending" | "running" | "done" | "failed"
 
-export type JobStage = "subdomains" | "dns" | "http"
+export type JobStage = "subdomains" | "dns" | "ports" | "http"
 
 export type Job = {
   id: number
@@ -78,6 +80,7 @@ export type ChangeKind =
   | "service_status_changed"
   | "service_title_changed"
   | "service_tech_changed"
+  | "port_new"
 
 export type Change = {
   id: number
@@ -112,6 +115,16 @@ export type DataCounts = {
   pending: number
 }
 
+export type DataPort = {
+  ip: string
+  port: number
+  protocol: string
+  is_cdn: boolean
+  first_seen: string
+  last_seen: string
+  last_checked_at: string
+}
+
 export type DataRow = {
   id: number
   program_id: number
@@ -128,6 +141,7 @@ export type DataRow = {
   is_new: boolean
   has_unacked_changes: boolean
   http: DataHttpService[]
+  ports: DataPort[]
 }
 
 export type DnsSummary = {

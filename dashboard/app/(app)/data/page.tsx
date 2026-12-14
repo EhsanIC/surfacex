@@ -85,6 +85,13 @@ export default function DataPage() {
     error: programsError,
   } = usePrograms()
   const [programId, setProgramId] = useState<number | null>(null)
+  const [portInput, setPortInput] = useState("")
+  const portFilter = (() => {
+    const parsed = Number(portInput)
+    return Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535
+      ? parsed
+      : null
+  })()
   const [searchInput, setSearchInput] = useState("")
   const [search, setSearch] = useState("")
   // First-visit default is "live"; a ?view= param wins, then the remembered
@@ -135,6 +142,7 @@ export default function DataPage() {
     programId,
     view,
     newOnly,
+    port: portFilter,
     search,
     limit: PAGE_SIZE,
     offset,
@@ -143,6 +151,7 @@ export default function DataPage() {
   const { counts, reload: reloadCounts } = useDataCounts({
     programId,
     search,
+    port: portFilter,
   })
   // Hosts with unacknowledged changes under the same program/search filters;
   // its "all" count is the New-changes chip total.
@@ -150,6 +159,7 @@ export default function DataPage() {
     programId,
     search,
     newOnly: true,
+    port: portFilter,
   })
   const {
     selectedRow,
@@ -162,7 +172,8 @@ export default function DataPage() {
   } = useHostSelection(rows)
 
   const filtered =
-    programId !== null || search !== "" || view !== "all" || newOnly
+    programId !== null || search !== "" || view !== "all" || newOnly ||
+    portFilter !== null
 
   return (
     <div className="space-y-6">
@@ -220,6 +231,21 @@ export default function DataPage() {
                 </option>
               ))}
             </Select>
+          </div>
+          <div className="w-40">
+            <Input
+              type="number"
+              min={1}
+              max={65535}
+              value={portInput}
+              onChange={(event) => {
+                setPortInput(event.target.value)
+                setOffset(0)
+              }}
+              placeholder="Open port (e.g. 443)"
+              aria-label="Filter by open port"
+              className="h-8"
+            />
           </div>
         </div>
 

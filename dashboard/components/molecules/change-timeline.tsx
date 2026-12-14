@@ -16,6 +16,7 @@ const KIND_LABELS: Record<ChangeKind, string> = {
   service_status_changed: "Status changed",
   service_title_changed: "Title changed",
   service_tech_changed: "Technologies changed",
+  port_new: "New port",
 }
 
 function kindVariant(
@@ -24,6 +25,7 @@ function kindVariant(
   switch (kind) {
     case "host_new":
     case "service_new":
+    case "port_new":
     case "host_became_resolved":
       return "success"
     case "host_became_unresolved":
@@ -67,6 +69,12 @@ function formatChange(change: Change): string {
   const newRecord = asRecord(change.new_value)
 
   switch (change.kind) {
+    case "port_new": {
+      const ip = displayValue(newRecord?.ip)
+      const port = displayValue(newRecord?.port)
+      const protocol = displayValue(newRecord?.protocol)
+      return `${ip}:${port}${protocol !== "—" ? `/${protocol}` : ""} opened`
+    }
     case "host_new": {
       const sources = newRecord ? asStringList(newRecord.sources) : []
       return sources.length > 0

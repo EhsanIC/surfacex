@@ -22,11 +22,12 @@ type QueueRow = {
   domain: string
 }
 
-const STAGE_ORDER: JobStage[] = ["subdomains", "dns", "http"]
+const STAGE_ORDER: JobStage[] = ["subdomains", "dns", "ports", "http"]
 
 const STAGE_LABELS: Record<JobStage, string> = {
   subdomains: "Discovery",
   dns: "DNS",
+  ports: "Ports",
   http: "HTTP",
 }
 
@@ -34,6 +35,7 @@ const STAGE_LABELS: Record<JobStage, string> = {
 const STAGE_SHORT_LABELS: Record<JobStage, string> = {
   subdomains: "Disc",
   dns: "DNS",
+  ports: "Ports",
   http: "HTTP",
 }
 
@@ -54,7 +56,12 @@ function uniqueScope(program: Program): string[] {
 
 function enabledStagesFor(program: Program): JobStage[] {
   const enabled = new Set(program.enabled_stages)
-  return STAGE_ORDER.filter((stage) => enabled.has(stage))
+  // Ports needs explicit per-program authorization on top of being enabled;
+  // unauthorized programs neither show nor queue it (the API rejects it too).
+  return STAGE_ORDER.filter(
+    (stage) =>
+      enabled.has(stage) && (stage !== "ports" || program.ports_authorized)
+  )
 }
 
 function activeJobFor(
@@ -381,10 +388,11 @@ export function QueueBoard({
     )
   )
 
-  // Stages that at least one program enables, so the per-stage buttons grow
-  // with new stages instead of being hardcoded to discovery/DNS/HTTP.
+  // Stages that at least one program can actually queue (enabled, and for
+  // ports also authorized), so the per-stage buttons grow with new stages
+  // instead of being hardcoded to discovery/DNS/HTTP.
   const knownStages = STAGE_ORDER.filter((stage) =>
-    programs.some((program) => program.enabled_stages.includes(stage))
+    programs.some((program) => enabledStagesFor(program).includes(stage))
   )
 
   const readyByStage = new Map<JobStage, number>()
@@ -1113,7 +1121,7 @@ export function QueueBoard({
             size="lg"
             onClick={() => void queueChainedRows(selectedRows)}
             disabled={busy || cancelling || chainReadyCount === 0}
-            title="Run all enabled stages in order: Discovery, then DNS, then HTTP"
+            title="Run all enabled stages in order: Discovery, then DNS, then Ports (authorized programs only), then HTTP"
           >
             {busy && busyKey === null ? <Spinner /> : null}
             {busy && busyKey === null

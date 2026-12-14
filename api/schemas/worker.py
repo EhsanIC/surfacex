@@ -26,6 +26,19 @@ class DnsResultIn(BaseModel):
     cname: str | None = None
 
 
+class TlsResultIn(BaseModel):
+    """Leaf certificate facts from httpx ``-tls-grab``, already parsed."""
+
+    subject_dn: str | None = None
+    issuer_dn: str | None = None
+    sans: list[str] = Field(default_factory=list)
+    not_before: str | None = None
+    not_after: str | None = None
+    fingerprint_sha256: str | None = None
+    self_signed: bool = False
+    mismatched: bool = False
+
+
 class HttpResultIn(BaseModel):
     """One reachable HTTP service, already parsed by the worker."""
 
@@ -41,6 +54,7 @@ class HttpResultIn(BaseModel):
     favicon: str | None = None
     body_hash: str | None = None
     content_length: int | None = Field(default=None, ge=0)
+    tls: TlsResultIn | None = None
 
 
 class PortResultIn(BaseModel):

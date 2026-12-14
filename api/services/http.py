@@ -12,11 +12,13 @@ pages often embed nonces, timestamps or the hostname itself.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Iterable
 from urllib.parse import urlsplit, urlunsplit
 
-from schemas.worker import HttpResultIn
+from schemas.worker import HttpResultIn, TlsResultIn
 from services.hostnames import normalize_hostname
 
 MAX_TITLE_LENGTH = 300
@@ -28,6 +30,9 @@ MAX_HEADER_LENGTH = 1024
 MAX_URL_LENGTH = 2048
 MAX_HASH_LENGTH = 128
 MAX_SIGNATURE_TITLE_LENGTH = 120
+MAX_TLS_DN_LENGTH = 2048
+MAX_TLS_SANS = 100
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 ALLOWED_SCHEMES = {"http", "https"}
 DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -46,6 +51,20 @@ LENGTH_BUCKETS = (
 
 
 @dataclass(frozen=True)
+class TlsEntry:
+    """Cleaned leaf-certificate facts for one service (httpx -tls-grab)."""
+
+    subject_dn: str | None = None
+    issuer_dn: str | None = None
+    sans: list[str] = field(default_factory=list)
+    not_before: datetime | None = None
+    not_after: datetime | None = None
+    fingerprint_sha256: str | None = None
+    self_signed: bool = False
+    mismatched: bool = False
+
+
+@dataclass(frozen=True)
 class HttpEntry:
     hostname: str
     port: int
@@ -60,6 +79,7 @@ class HttpEntry:
     body_hash: str | None
     content_length: int | None
     signature: str | None
+    tls: TlsEntry | None = None
 
 
 def _text(value: object, limit: int) -> str | None:
@@ -67,6 +87,62 @@ def _text(value: object, limit: int) -> str | None:
         return None
     text = " ".join(str(value).split())
     return text[:limit] if text else None
+
+
+def _datetime(value: object) -> datetime | None:
+    """Parse an RFC3339 timestamp; naive values are taken as UTC."""
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str):
+        text = _text(value, 64)
+        if text is None:
+            return None
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _clean_tls(value: TlsResultIn | None) -> TlsEntry | None:
+    """Normalize -tls-grab data; an all-empty cert is no cert at all."""
+    if value is None:
+        return None
+    sans: list[str] = []
+    for raw in value.sans or []:
+        host = normalize_hostname(raw) if isinstance(raw, str) else None
+        if host is not None and host not in sans:
+            sans.append(host)
+        if len(sans) >= MAX_TLS_SANS:
+            break
+    fingerprint = _text(value.fingerprint_sha256, 128)
+    fingerprint = (
+        fingerprint.lower()
+        if fingerprint is not None and _SHA256_RE.match(fingerprint.lower())
+        else None
+    )
+    entry = TlsEntry(
+        subject_dn=_text(value.subject_dn, MAX_TLS_DN_LENGTH),
+        issuer_dn=_text(value.issuer_dn, MAX_TLS_DN_LENGTH),
+        sans=sans,
+        not_before=_datetime(value.not_before),
+        not_after=_datetime(value.not_after),
+        fingerprint_sha256=fingerprint,
+        self_signed=value.self_signed is True,
+        mismatched=value.mismatched is True,
+    )
+    if (
+        entry.subject_dn is None
+        and entry.issuer_dn is None
+        and not entry.sans
+        and entry.fingerprint_sha256 is None
+    ):
+        return None
+    return entry
 
 
 def _normalize_url(value: object) -> str | None:
@@ -232,6 +308,7 @@ def clean_http_entries(
                 content_length=content_length,
                 favicon=favicon,
             ),
+            tls=_clean_tls(getattr(item, "tls", None)),
         )
 
         key = (hostname, item.port)
@@ -244,6 +321,7 @@ def clean_http_entries(
 
 __all__ = [
     "HttpEntry",
+    "TlsEntry",
     "clean_http_entries",
     "length_bucket",
     "service_signature",

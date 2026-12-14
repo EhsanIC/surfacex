@@ -195,7 +195,15 @@ DATA_SQL = """
                            ),
                            false
                        ),
-                       'last_checked_at', h.last_checked_at
+                       'last_checked_at', h.last_checked_at,
+                       'tls_subject_dn', h.tls_subject_dn,
+                       'tls_issuer_dn', h.tls_issuer_dn,
+                       'tls_sans', h.tls_sans,
+                       'tls_not_before', h.tls_not_before,
+                       'tls_not_after', h.tls_not_after,
+                       'tls_fingerprint_sha256', h.tls_fingerprint_sha256,
+                       'tls_self_signed', h.tls_self_signed,
+                       'tls_mismatched', h.tls_mismatched
                    )
                    ORDER BY h.port
                ) FILTER (WHERE h.id IS NOT NULL),
@@ -848,7 +856,10 @@ HTTP_SERVICE_COLUMNS = """
     h.last_failure_reason,
     (h.first_seen_job_id = latest.id) AS is_new,
     (h.changed AND h.last_job_id = latest.id) AS changed,
-    h.first_seen, h.last_seen, h.last_checked_at
+    h.first_seen, h.last_seen, h.last_checked_at,
+    h.tls_subject_dn, h.tls_issuer_dn, h.tls_sans, h.tls_not_before,
+    h.tls_not_after, h.tls_fingerprint_sha256, h.tls_self_signed,
+    h.tls_mismatched
 """
 HTTP_SERVICE_KEYS = [
     "id",
@@ -874,6 +885,14 @@ HTTP_SERVICE_KEYS = [
     "first_seen",
     "last_seen",
     "last_checked_at",
+    "tls_subject_dn",
+    "tls_issuer_dn",
+    "tls_sans",
+    "tls_not_before",
+    "tls_not_after",
+    "tls_fingerprint_sha256",
+    "tls_self_signed",
+    "tls_mismatched",
 ]
 
 # Sortable columns are a whitelist; the value never reaches SQL directly.

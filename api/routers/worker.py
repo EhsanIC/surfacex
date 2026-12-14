@@ -63,7 +63,8 @@ def next_job() -> Any:
             LIMIT 1
         )
         AND p.id = j.program_id
-        RETURNING j.id, j.program_id, j.domain, j.stages, p.scope
+        RETURNING j.id, j.program_id, j.domain, j.stages, p.scope,
+                  p.tls_enabled
     """
     with connection() as conn, conn.cursor() as cur:
         with conn.transaction():
@@ -74,13 +75,14 @@ def next_job() -> Any:
             row = cur.fetchone()
     if row is None:
         return Response(status_code=204)
-    job_id, program_id, domain, stages, scope = row
+    job_id, program_id, domain, stages, scope, tls_enabled = row
     return {
         "id": job_id,
         "program_id": program_id,
         "domain": domain,
         "stages": stages,
         "scope": scope,
+        "tls_enabled": bool(tls_enabled),
     }
 
 
@@ -744,6 +746,12 @@ def _store_http_results(
     checked_hosts = _checked_hostnames(raw_http, domain, scope)
     probed_ports = _probed_ports(raw_http)
 
+    cur.execute(
+        "SELECT tls_enabled FROM programs WHERE id = %s", (program_id,)
+    )
+    _tls_row = cur.fetchone()
+    tls_active = bool(_tls_row[0]) if _tls_row else True
+
     # Change tracking state. Events/debounce only apply to a completed run
     # after this domain's baseline; an incomplete (cancelled/timed-out) run
     # stores positive evidence but must not advance debounce or emit events.
@@ -753,13 +761,18 @@ def _store_http_results(
     track_changes = baselined and completed
 
     # Existing rows keyed by (hostname, port):
-    # (id, status_code, title, tech, pending_title, pending_tech)
+    # (id, status_code, title, tech, pending_title, pending_tech,
+    #  tls_subject_dn, tls_issuer_dn, tls_sans, tls_not_before, tls_not_after,
+    #  tls_fingerprint_sha256, tls_self_signed, tls_mismatched)
     existing_http: dict[tuple[str, int], tuple] = {}
     if scoped:
         cur.execute(
             """
             SELECT id, hostname, port, status_code, title, tech,
-                   pending_title, pending_tech
+                   pending_title, pending_tech,
+                   tls_subject_dn, tls_issuer_dn, tls_sans,
+                   tls_not_before, tls_not_after, tls_fingerprint_sha256,
+                   tls_self_signed, tls_mismatched
             FROM http_services
             WHERE program_id = %s AND hostname = ANY(%s)
             FOR UPDATE
@@ -774,6 +787,14 @@ def _store_http_results(
                 row[5] or [],
                 row[6],
                 row[7] or [],
+                row[8],
+                row[9],
+                row[10] or [],
+                row[11],
+                row[12],
+                row[13],
+                bool(row[14]),
+                bool(row[15]),
             )
 
     # (key, hostname, kind, old_value, new_value); entity ids resolved after
@@ -794,7 +815,7 @@ def _store_http_results(
             pending_title = old[4]
             pending_tech = old[5]
         elif track_changes and old is not None:
-            _id, old_status, old_title, old_tech, old_pending_title, old_pending_tech = old
+            _id, old_status, old_title, old_tech, old_pending_title, old_pending_tech = old[:6]
 
             if entry.status_code != old_status:
                 http_events.append(
@@ -839,6 +860,62 @@ def _store_http_results(
                     eff_tech = old_tech
                     pending_tech = sorted(entry.tech)
 
+            # Certificate change: only a subject/SAN-set change counts. A
+            # renewal (new fingerprint/dates, same names) is not an event,
+            # and the first cert ever recorded for a service is a fill,
+            # not a change (enabling TLS must not flood existing programs).
+            if tls_active and entry.tls is not None:
+                old_subject, old_sans, old_fingerprint = old[6], old[8] or [], old[11]
+                first_fill = (
+                    old_fingerprint is None and not old_sans and not old_subject
+                )
+                if not first_fill and (
+                    (entry.tls.subject_dn or None) != (old_subject or None)
+                    or sorted(entry.tls.sans) != sorted(old_sans)
+                ):
+                    http_events.append(
+                        (key, entry.hostname, "cert_changed",
+                         {"subject_dn": old_subject,
+                          "sans": sorted(old_sans),
+                          "fingerprint_sha256": old_fingerprint},
+                         {"subject_dn": entry.tls.subject_dn,
+                          "sans": sorted(entry.tls.sans),
+                          "fingerprint_sha256": entry.tls.fingerprint_sha256})
+                    )
+
+        # Effective certificate values for the upsert: fresh data only when
+        # TLS is active for this program and the run completed; otherwise
+        # keep whatever is already stored so a disabled/quiet run or a
+        # plain-HTTP answer never clobbers known cert facts with nulls.
+        cert_values: tuple | None = None
+        if old is not None and (not tls_active or not completed):
+            cert_values = old[6:14]
+        elif tls_active and entry.tls is not None:
+            t = entry.tls
+            cert_values = (
+                t.subject_dn, t.issuer_dn, list(t.sans),
+                t.not_before.isoformat() if t.not_before else None,
+                t.not_after.isoformat() if t.not_after else None,
+                t.fingerprint_sha256, t.self_signed, t.mismatched,
+            )
+        elif old is not None:
+            cert_values = old[6:14]
+        if cert_values is not None:
+            (
+                cert_subject, cert_issuer, cert_sans, cert_not_before,
+                cert_not_after, cert_fingerprint, cert_self_signed,
+                cert_mismatched,
+            ) = cert_values
+            if hasattr(cert_not_before, "isoformat"):
+                cert_not_before = cert_not_before.isoformat()
+            if hasattr(cert_not_after, "isoformat"):
+                cert_not_after = cert_not_after.isoformat()
+        else:
+            cert_subject = cert_issuer = cert_fingerprint = None
+            cert_sans: list[str] = []
+            cert_not_before = cert_not_after = None
+            cert_self_signed = cert_mismatched = False
+
         rows.append(
             {
                 "hostname": entry.hostname,
@@ -856,6 +933,14 @@ def _store_http_results(
                 "signature": entry.signature,
                 "pending_title": pending_title,
                 "pending_tech": pending_tech,
+                "tls_subject_dn": cert_subject,
+                "tls_issuer_dn": cert_issuer,
+                "tls_sans": cert_sans,
+                "tls_not_before": cert_not_before,
+                "tls_not_after": cert_not_after,
+                "tls_fingerprint_sha256": cert_fingerprint,
+                "tls_self_signed": cert_self_signed,
+                "tls_mismatched": cert_mismatched,
             }
         )
 
@@ -867,18 +952,28 @@ def _store_http_results(
                 (program_id, hostname, port, scheme, url, final_url,
                  status_code, title, tech, headers, favicon, body_hash,
                  content_length, signature, pending_title, pending_tech,
-                 first_seen_job_id, last_job_id)
+                 tls_subject_dn, tls_issuer_dn, tls_sans, tls_not_before,
+                 tls_not_after, tls_fingerprint_sha256, tls_self_signed,
+                 tls_mismatched, first_seen_job_id, last_job_id)
             SELECT %s, r.hostname, r.port, r.scheme, r.url, r.final_url,
                    r.status_code, r.title, r.tech, r.headers::jsonb,
                    r.favicon, r.body_hash, r.content_length, r.signature,
                    r.pending_title, r.pending_tech,
+                   r.tls_subject_dn, r.tls_issuer_dn, r.tls_sans,
+                   r.tls_not_before, r.tls_not_after,
+                   r.tls_fingerprint_sha256, r.tls_self_signed,
+                   r.tls_mismatched,
                    %s, %s
             FROM jsonb_to_recordset(%s::jsonb) AS r(
                 hostname text, port integer, scheme text, url text,
                 final_url text, status_code integer, title text,
                 tech text[], headers jsonb, favicon text, body_hash text,
                 content_length integer, signature text,
-                pending_title text, pending_tech text[])
+                pending_title text, pending_tech text[],
+                tls_subject_dn text, tls_issuer_dn text, tls_sans text[],
+                tls_not_before timestamptz, tls_not_after timestamptz,
+                tls_fingerprint_sha256 text, tls_self_signed boolean,
+                tls_mismatched boolean)
             ON CONFLICT (program_id, hostname, port) DO UPDATE SET
                 scheme = EXCLUDED.scheme,
                 url = EXCLUDED.url,
@@ -906,6 +1001,14 @@ def _store_http_results(
                 tech = EXCLUDED.tech,
                 pending_title = EXCLUDED.pending_title,
                 pending_tech = EXCLUDED.pending_tech,
+                tls_subject_dn = EXCLUDED.tls_subject_dn,
+                tls_issuer_dn = EXCLUDED.tls_issuer_dn,
+                tls_sans = EXCLUDED.tls_sans,
+                tls_not_before = EXCLUDED.tls_not_before,
+                tls_not_after = EXCLUDED.tls_not_after,
+                tls_fingerprint_sha256 = EXCLUDED.tls_fingerprint_sha256,
+                tls_self_signed = EXCLUDED.tls_self_signed,
+                tls_mismatched = EXCLUDED.tls_mismatched,
                 headers = EXCLUDED.headers,
                 favicon = EXCLUDED.favicon,
                 body_hash = EXCLUDED.body_hash,
@@ -958,6 +1061,57 @@ def _store_http_results(
                     new_value=new_value,
                     job_id=job_id,
                 )
+
+        # SANs from grabbed certificates are free discovery: in-scope names
+        # become stored hosts tagged with source "tls" (new ones emit
+        # host_new when baselined), out-of-scope names are dropped here.
+        if tls_active and completed and scoped:
+            san_hosts = sorted(
+                {
+                    san
+                    for entry in scoped.values()
+                    if entry.tls is not None
+                    for san in entry.tls.sans
+                    if in_scope(san, scope) and in_scope(san, [domain])
+                }
+            )
+            if san_hosts:
+                san_rows = [
+                    {"hostname": hostname, "sources": ["tls"]}
+                    for hostname in san_hosts
+                ]
+                cur.execute(
+                    """
+                    INSERT INTO subdomains
+                        (program_id, hostname, sources, first_seen_job_id)
+                    SELECT %s, r.hostname, r.sources, %s
+                    FROM jsonb_to_recordset(%s::jsonb)
+                        AS r(hostname text, sources text[])
+                    ON CONFLICT (program_id, hostname) DO UPDATE SET
+                        sources = (
+                            SELECT array_agg(DISTINCT s)
+                            FROM unnest(subdomains.sources || EXCLUDED.sources) s
+                        )
+                    RETURNING id, hostname, (xmax = 0) AS inserted
+                    """,
+                    (program_id, job_id, Json(san_rows)),
+                )
+                if baselined:
+                    for host_id, hostname, inserted in cur.fetchall():
+                        if inserted:
+                            _record_change(
+                                cur,
+                                program_id=program_id,
+                                domain=domain,
+                                hostname=hostname,
+                                entity_type="host",
+                                entity_id=host_id,
+                                kind="host_new",
+                                old_value=None,
+                                new_value={"hostname": hostname,
+                                           "sources": ["tls"]},
+                                job_id=job_id,
+                            )
 
     if completed and checked_hosts and probed_ports:
         # Only a host the run actually probed, on a port the run actually

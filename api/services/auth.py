@@ -25,6 +25,18 @@ DEMO_MODE = setting("DEMO_MODE").strip().lower() in {
 DEMO_USERNAME = setting("DEMO_USERNAME")
 DEMO_PASSWORD = setting("DEMO_PASSWORD")
 
+# Portfolio-demo mode: the dashboard is public and the admin session check
+# is bypassed, so recruiters can click through without credentials. This is
+# ONLY for deployments whose database contains sample data (see DEPLOY.md);
+# it never weakens worker-token auth, and turning it off restores the login
+# gate with no code change.
+PUBLIC_DEMO_MODE = setting("PUBLIC_DEMO_MODE").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+
 
 def require_worker(request: Request) -> None:
     """Require the shared worker token in ``x-worker-token``."""
@@ -38,7 +50,9 @@ def require_worker(request: Request) -> None:
 
 
 def require_admin(request: Request) -> None:
-    """Require a logged-in dashboard admin session."""
+    """Require a logged-in dashboard admin session (unless demo mode)."""
+    if PUBLIC_DEMO_MODE:
+        return
     if not request.session.get("admin"):
         raise HTTPException(status_code=401, detail="admin login required")
 

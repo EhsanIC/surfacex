@@ -36,7 +36,7 @@ def me(request: Request) -> dict:
     """Return the current dashboard identity, or 401 when logged out."""
     return {
         "ok": True,
-        "username": request.session.get("username") or ADMIN_USERNAME,
+        "username": request.session.get("username") or ADMIN_USERNAME or "demo",
     }
 
 

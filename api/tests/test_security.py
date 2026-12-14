@@ -33,6 +33,24 @@ def test_worker_routes_reject_missing_and_admin_credentials(admin, auth, db) -> 
     assert admin.get("/worker/jobs/next", headers=auth).status_code == 204
 
 
+def test_public_demo_mode_opens_dashboard_but_not_worker_routes(
+    anon_client, auth, db, monkeypatch
+) -> None:
+    """Portfolio mode: no login needed for the panel; worker auth stays on."""
+    from services import auth as auth_service
+
+    monkeypatch.setattr(auth_service, "PUBLIC_DEMO_MODE", True)
+
+    assert anon_client.get("/programs").status_code == 200
+    me = anon_client.get("/auth/me")
+    assert me.status_code == 200
+    assert me.json()["username"]
+
+    # The shared-secret boundary is untouched by demo mode.
+    assert anon_client.get("/worker/jobs/next").status_code == 401
+    assert anon_client.get("/worker/jobs/next", headers=auth).status_code == 204
+
+
 def test_health_is_public_and_leaks_nothing(client) -> None:
     response = client.get("/health")
     assert response.status_code == 200

@@ -105,6 +105,9 @@ def _configure_env(test_database_url: str) -> None:
     # Keep a demo account from a local api/.env out of the test run. Tests that
     # exercise it opt in by monkeypatching services.auth.DEMO_MODE.
     os.environ["DEMO_MODE"] = "false"
+    # Same for the public portfolio-demo bypass: a local api/.env used to run
+    # the demo deployment must not turn the whole test suite anonymous.
+    os.environ["PUBLIC_DEMO_MODE"] = "false"
     os.environ["DEMO_USERNAME"] = DEMO_USERNAME
     os.environ["DEMO_PASSWORD"] = DEMO_PASSWORD
 

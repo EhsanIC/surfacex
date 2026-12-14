@@ -43,6 +43,10 @@ import { ApiError, apiFetch, errorMessage } from "@/lib/api"
 import { clearQueryCache } from "@/lib/query-cache"
 import type { Me } from "@/lib/types"
 
+// Build-time portfolio-demo flag (see proxy.ts). Paired with
+// PUBLIC_DEMO_MODE=true on the API, there is no account to sign out of.
+const PUBLIC_DEMO = process.env.NEXT_PUBLIC_PUBLIC_DEMO_MODE === "true"
+
 const navigationGroups = [
   {
     label: "Programs",
@@ -206,16 +210,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <SidebarFooter>
           <SidebarMenu>
             <SidebarMenuItem>
-              <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
-                <span className="truncate">Signed in as {session.username}</span>
-              </div>
-              <SidebarMenuButton
-                onClick={() => void handleLogout()}
-                disabled={loggingOut}
-              >
-                <LogOutIcon />
-                <span>{loggingOut ? "Signing out…" : "Sign out"}</span>
-              </SidebarMenuButton>
+              {PUBLIC_DEMO ? (
+                <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
+                  <span className="truncate">
+                    Demo mode · sample data, no sign-in
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
+                    <span className="truncate">Signed in as {session.username}</span>
+                  </div>
+                  <SidebarMenuButton
+                    onClick={() => void handleLogout()}
+                    disabled={loggingOut}
+                  >
+                    <LogOutIcon />
+                    <span>{loggingOut ? "Signing out…" : "Sign out"}</span>
+                  </SidebarMenuButton>
+                </>
+              )}
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarFooter>

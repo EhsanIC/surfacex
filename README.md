@@ -23,7 +23,7 @@ Most recon tooling is a pile of fast, noisy scripts. SurfaceX is meant to be the
 | Subdomains | Passive discovery with subdomain.center, Anubis, HackerTarget, Cert Spotter, Wayback, subfinder, crt.sh, and optional Chaos/VirusTotal | No, third-party sources only |
 | DNS | Resolves A/AAAA/CNAME with `dnsx` as a separate queued job | DNS servers only |
 | HTTP probing | Status, title, technology | Yes, rate limited |
-| Ports | TCP connect check on allowed ports; new in SurfaceX, Guard only probed 443 | Yes, 80 and 443 by default |
+| Ports | `naabu` connect scan of unique resolved IPs at a per-program profile (top-100 most common ports by default; top-1000 or full range by explicit choice); CDN IPs only ever record 80/443 | Yes — opt-in twice over: per-program authorization plus the worker's `PORTS_ENABLED` |
 | Vulnerabilities | Nuclei with safe templates | Yes, opt-in, flagged for manual review |
 
 The original Guard pipeline was passive subdomain enumeration, DNS resolution
@@ -175,6 +175,30 @@ Set `HTTPX_ENABLED=false` to make HTTP jobs fail immediately with a clear
 message without probing anything. Queue jobs from the Queue page; a job queued
 before DNS has run completes with "run DNS first" instead of silent emptiness.
 
+### Port scanning
+
+Ports is the first clearly active stage and is opt-in twice over: a program
+must set `ports_authorized` (program settings; this also enables the stage),
+and the worker must run with `PORTS_ENABLED=true` (default `false`). While
+either gate is off, ports jobs complete with a message naming the blocker and
+nothing is scanned; in a chain, a blocked ports job does not stop HTTP.
+
+Install ProjectDiscovery's `naabu` and point `NAABU_BIN` at it if needed. The
+worker scans each unique eligible IP once (connect scan by default —
+`NAABU_SCAN_TYPE=c`; SYN needs raw-socket privileges), at conservative
+rate/timeout/concurrency from env vars:
+
+- Eligibility is decided by the API: resolved in-scope IPs with no completed
+  ports check within `PORTS_RECENCY_DAYS` (default 14) at the program's
+  current profile. Changing profile re-checks IPs sooner.
+- Profiles are per program: `top100` (most common 100 ports, default),
+  `top1000`, or `full` (all 65535 ports, explicit choice only).
+- CDN/WAF IPs (naabu detection) are limited to 80/443 by naabu itself and
+  again by the API, and flagged `is_cdn`. Closed ports are not stored.
+- New open ports record `port_new` change events (once per IP+port, folded
+  into `host_new` for hosts first seen since the last ports run), with the
+  first completed run per domain as a quiet baseline.
+
 ### Configuration
 
 | Variable | Used by | Purpose |
@@ -185,6 +209,7 @@ before DNS has run completes with "run DNS first" instead of silent emptiness.
 | `MAX_JOB_ATTEMPTS` | API | Claims before a stuck job is marked failed (default 3) |
 | `CHANGE_EVENT_RETENTION_DAYS` | API | Days change events are kept before deletion (default 90) |
 | `HTTP_DNS_RECENCY_DAYS` | API | Only hostnames resolved within this many days are eligible for HTTP (default 30) |
+| `PORTS_RECENCY_DAYS` | API | IPs port-scanned within this many days at the current profile are skipped (default 14) |
 | `ADMIN_USERNAME` | API | Single dashboard admin username |
 | `ADMIN_PASSWORD` | API | Single dashboard admin password |
 | `SESSION_SECRET` | API | Signs the dashboard login cookie |
@@ -221,6 +246,15 @@ before DNS has run completes with "run DNS first" instead of silent emptiness.
 | `HTTPX_MAX_HOSTS` | Worker | Refuse an HTTP run above this many hosts (default 5000) |
 | `HTTPX_MAX_REDIRECTS` | Worker | Same-host redirect cap (default 5) |
 | `HTTPX_RESPONSE_READ_BYTES` | Worker | Body bytes read for hashing and tech detection (default 65536) |
+| `PORTS_ENABLED` | Worker | Global ports kill-switch; `false` completes ports jobs as blocked without scanning (default `false`) |
+| `NAABU_BIN` | Worker | Name or full path to the naabu executable (default `naabu`) |
+| `NAABU_SCAN_TYPE` | Worker | `c` connect scan (default) or `s` SYN scan where privileged |
+| `NAABU_RATE` | Worker | naabu packets/second (default 200) |
+| `NAABU_THREADS` | Worker | naabu general worker threads (default 25) |
+| `NAABU_TIMEOUT_MS` | Worker | Per-port timeout in milliseconds (default 1000) |
+| `NAABU_RETRIES` | Worker | naabu retries per port (default 1) |
+| `NAABU_MAX_RUNTIME_SECONDS` | Worker | Hard ceiling for one ports run (default 1800) |
+| `NAABU_MAX_IPS` | Worker | Refuse/truncate a ports run above this many IPs (default 5000) |
 | `API_TIMEOUT_SECONDS` | Worker | API request timeout (default 30) |
 | `RETRY_ATTEMPTS` | Worker | Total API attempts per request (default 3) |
 | `LOG_LEVEL` | Worker | Stdout log level (default `INFO`) |
@@ -251,7 +285,7 @@ Active scanning stages should always run from a machine you control, never from 
 - [x] HTTP enrichment (title, technologies, favicon, headers, final URL)
 - [x] Cross-program data inventory (one row per hostname)
 - [x] Change tracking (new/changed hosts and services, baselines, debounced title/tech changes, "New changes" filter)
-- [ ] Port scanning stage (fills the inventory ports column)
+- [x] Port scanning stage (`naabu`, top-100/1000/full profiles, CDN limited to web ports)
 - [ ] Opt-in vulnerability checks
 - [ ] DNS brute force with wildcard filtering
 - [ ] c99 manual import

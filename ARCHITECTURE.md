@@ -38,7 +38,7 @@ SurfaceX runs five stages, and each one that touches the target is limited by de
 | Subdomains | subdomain.center, Anubis, HackerTarget, Cert Spotter, Wayback, subfinder, crt.sh (optional Chaos/VirusTotal) | No, third-party sources only | On by default; sources configured per worker |
 | DNS | Resolve names and read records | DNS servers only | On by default, low query rate |
 | HTTP probing | Status, title, technology, favicon, body hash | Yes | On by default; one or two requests per host on 80/443, low rate, short timeout |
-| Ports | TCP connect check | Yes | Ports 80 and 443 only; extra ports must be allowlisted per program |
+| Ports | `naabu` connect scan of unique resolved IPs | Yes | Opt-in twice over (per-program `ports_authorized` + worker `PORTS_ENABLED`, both default off); top-100 most-common profile by default (top-1000/full by explicit per-program choice); CDN IPs limited to 80/443 |
 | Vulnerabilities | Nuclei with safe templates | Yes | Opt-in per program, safe templates only, findings flagged for manual review |
 
 - **Scope is enforced in the API.** A stage that touches the target never runs on anything not marked in scope.
@@ -269,7 +269,8 @@ Develop and test locally first, commit and push to GitHub from the start, then d
 - DNS is built as a separate queued stage: `worker/dnsx.py`, `worker/stages/dns.py`, `POST /worker/jobs/{id}/results` with `dns`, and per-host `ips`, `cname`, `resolved`, `last_resolved_at`, and `dns_checked_at`.
 - HTTP probing is built as a separate queued stage: `worker/httpx_runner.py`, `worker/stages/http.py`, `http_services` keyed by host+port, and `POST /worker/jobs/{id}/results` with `http`. It probes only DNS-resolved hosts on 80/443, defaults on for programs, flags wildcard/parked pages by body hash, and marks services stale after repeated misses.
 - Change tracking is built (Technical Roadmap Guide Phase 2): the API records `changes` events during ingest (new/resolved/unresolved hosts, IP/CNAME changes, new and status/title/tech-changed services), quiet per program+domain+stage baselines with a data-only backfill, title/tech debouncing via `pending_title`/`pending_tech`, and DNS `dns_status` where only an explicit NXDOMAIN flips a host to unresolved. Dashboard reads use `GET /programs/{id}/changes` (+ counts/acknowledge) and the Data page "New changes" filter.
-- Ports and vulnerabilities remain deferred. `crtsh_pg`, `--drain`, and Task Scheduler setup are separate later milestones.
+- Ports is built as a separate queued stage between DNS and HTTP: `worker/naabu_runner.py`, `worker/stages/ports.py`, `open_ports` keyed by program+IP+port+protocol plus `ip_port_checks` recency, `GET /worker/jobs/{id}/ips` eligibility (unique IPs, `PORTS_RECENCY_DAYS` + profile), per-program `ports_authorized`/`port_profile` with the worker's global `PORTS_ENABLED` gate (blocked jobs explain themselves and do not stop a chain; tool failures do), CDN IPs recorded only on 80/443 with `is_cdn`, and baseline-gated `port_new` events folded for hosts created since the last ports run.
+- Vulnerabilities remain deferred. `crtsh_pg`, `--drain`, and Task Scheduler setup are separate later milestones.
 - Extra stages and integrations are documented but not scheduled: DNS brute force, HTTP enrichment, c99 import, and Telegram alerts.
 
 ## Safety and scope

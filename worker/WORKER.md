@@ -50,6 +50,7 @@ subfinder binary all use the same interface.
 | `log/logger.py` | stdlib `logging` to stdout |
 | `ns/guard_ns*.py` | `dnsx.py` + `stages/dns.py`: validated hostnames on stdin, `dnsx -auto-wildcard -json`; not TCP |
 | `http/guard_http*.py` | `httpx_runner.py` + `stages/http.py`: probes 80/443 on DNS-resolved hosts; stores status, title, tech, headers, url, final_url, favicon, body hash |
+| _(new in SurfaceX)_ | `naabu_runner.py` + `stages/ports.py`: connect-scans unique eligible IPs at the program's port profile; CDN IPs limited to 80/443 |
 | `database/db.py` models (`LiveSubdomains`, `http`) | `http_services` keyed by host+port, with stale/wildcard flags |
 | `nuclei/guard_nuclei_all.py` | future vulnerability stage; reads stored HTTP URLs |
 | `app.py`, `programs/` | API/dashboard read models, not worker |
@@ -75,6 +76,7 @@ worker/
   cleaning.py            # hostname cleaning, source merging, in_domain()
   dnsx.py                # dnsx subprocess runner, JSONL parser, DnsxError
   httpx_runner.py        # httpx subprocess runner, JSONL parser, binary check
+  naabu_runner.py        # naabu subprocess runner, JSONL parser, binary check
   resolvers.txt          # default dnsx resolver list
   sources/
     __init__.py          # registry + build_sources()/enabled_sources()
@@ -94,6 +96,7 @@ worker/
     __init__.py          # SUPPORTED_STAGES
     subdomains.py        # run sources, merge, build the payload
     dns.py               # resolve stored hosts, build the dns payload
+    ports.py             # scan eligible IPs with naabu, build the ports payload
     http.py              # probe resolved hosts, build the http payload
   tests/
     test_cleaning.py
@@ -114,6 +117,8 @@ worker/
     test_dns_stage.py
     test_httpx_runner.py
     test_http_stage.py
+    test_naabu_runner.py
+    test_ports_stage.py
     test_client.py
     test_main.py
   requirements.txt       # requests
@@ -508,7 +513,7 @@ Define "valid hostname" explicitly:
 
 ## 10. Subdomain stage
 
-`stages/__init__.py` defines `SUPPORTED_STAGES = {"subdomains", "dns", "http"}`. A job
+`stages/__init__.py` defines `SUPPORTED_STAGES = {"subdomains", "dns", "ports", "http"}`. A job
 runs exactly one of them; the queue chooses which.
 
 `stages/subdomains.py` should:
@@ -552,6 +557,39 @@ with the `dns` stage from the dashboard's Queue page.
 6. On `DnsxError`, return `dns=[]` and
    `raw={"dns": {"status": "error", "error": ...}}`. The job still completes;
    no host's `dns_checked_at`, `ips`, `cname`, or `last_resolved_at` changes.
+
+## 10c. Ports stage
+
+`main.py` builds one `NaabuRunner` per ports job and calls
+`stages/ports.py:run(domain, ips, profile, runner, enabled=...)`.
+
+1. **Global gate first.** While `PORTS_ENABLED` is false (the default), the
+   stage returns `ports=[]` with `raw.ports.status="blocked"` and a message
+   naming the switch — no targets are fetched and nothing is scanned. The
+   API completes the job with that message and lets a chain continue to
+   HTTP. (The per-program `ports_authorized` gate is the API's, at queue
+   time and again at ingest.)
+2. Fetch targets with `GET /worker/jobs/{id}/ips`: unique eligible IPs
+   (resolved, in-scope, recency+profile aware, decided by the API) plus the
+   program's `profile`. The worker does not re-decide eligibility.
+3. `NaabuRunner.scan` canonicalizes/dedupes IPs, truncates past
+   `NAABU_MAX_IPS`, writes them to a temp list file, and runs an argument
+   list, never a shell string:
+   `naabu -list <file> -top-ports <100|1000|full> -s <c|s> -c <threads>
+   -rate <rate> -timeout <ms>ms -retries <n> -cdn -exclude-cdn -json
+   -silent -nc -duc`.
+   Connect scans (`-s c`) are the default — SYN needs raw-socket privileges.
+   Naabu JSON lines carry `ip`, `port`, `protocol` (and CDN fields when
+   `-cdn` attributes the IP). `-exclude-cdn` makes naabu itself limit CDN
+   IPs to 80/443; the API filters again authoritatively.
+4. A hard subprocess timeout returns whatever hits were parsed with
+   `completed=false`: the API stores that positive evidence but records no
+   IP checks and emits no events for a cut-short run.
+5. Emit one entry per open port plus `raw.ports.checked_ips` = every IP
+   actually scanned (including IPs with nothing open), so the API can
+   maintain recency. On `NaabuError`, return `ports=[]` with
+   `raw.ports.status="error"`; the job completes with the error, no IP
+   counts as checked, and a chain stops.
 
 ## 11. Main loop
 
@@ -605,6 +643,15 @@ python main.py --once   # claim at most one job, then exit (manual testing)
 | `HTTPX_TIMEOUT_SECONDS` | `10` | Per-request timeout |
 | `HTTPX_MAX_RUNTIME_SECONDS` | `1800` | Hard ceiling for one HTTP stage run |
 | `HTTPX_MAX_HOSTS` | `5000` | Hosts per run; extras are skipped and counted |
+| `PORTS_ENABLED` | `false` | Global ports kill-switch; ports jobs complete as blocked while false |
+| `NAABU_BIN` | `naabu` | ProjectDiscovery naabu executable |
+| `NAABU_SCAN_TYPE` | `c` | `c` connect scan (default) or `s` SYN scan where privileged |
+| `NAABU_RATE` | `200` | naabu packets/second |
+| `NAABU_THREADS` | `25` | naabu general worker threads (`-c`) |
+| `NAABU_TIMEOUT_MS` | `1000` | Per-port timeout in milliseconds |
+| `NAABU_RETRIES` | `1` | naabu retries per port |
+| `NAABU_MAX_RUNTIME_SECONDS` | `1800` | Hard ceiling for one ports run |
+| `NAABU_MAX_IPS` | `5000` | IPs per run; extras are truncated and counted |
 | `CRTSH_BASE_URL` | `https://crt.sh` | Override for tests/failure drills |
 | `CRTSH_MAX_BYTES` | `20971520` | Abort larger crt.sh responses (20 MiB) |
 | `API_TIMEOUT_SECONDS` | `30` | API request timeout |

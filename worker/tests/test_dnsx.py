@@ -157,6 +157,49 @@ class TestParseDnsxOutput:
             "2606:2800:220:1::1",
         ]
 
+    def test_nxdomain_line_is_not_resolved(self):
+        records, _ = parse_dnsx_output(
+            line(host="gone.example.com", status_code="NXDOMAIN")
+        )
+
+        record = records["gone.example.com"]
+        assert record.resolved is False
+        assert record.dns_status == "nxdomain"
+        assert record.ips == []
+
+    def test_noerror_status_code_is_resolved(self):
+        records, _ = parse_dnsx_output(
+            line(host="www.example.com", status_code="NOERROR", a=["1.2.3.4"])
+        )
+
+        record = records["www.example.com"]
+        assert record.resolved is True
+        assert record.dns_status == "resolved"
+
+    def test_servfail_status_code_is_an_inconclusive_error(self):
+        records, _ = parse_dnsx_output(
+            line(host="www.example.com", status_code="SERVFAIL")
+        )
+
+        record = records["www.example.com"]
+        assert record.resolved is False
+        assert record.dns_status == "error"
+
+    def test_resolved_line_wins_over_nxdomain_duplicate(self):
+        stdout = "\n".join(
+            [
+                line(host="www.example.com", status_code="NXDOMAIN"),
+                line(host="www.example.com", a=["1.2.3.4"]),
+            ]
+        )
+
+        records, _ = parse_dnsx_output(stdout)
+
+        record = records["www.example.com"]
+        assert record.resolved is True
+        assert record.dns_status == "resolved"
+        assert record.ips == ["1.2.3.4"]
+
     def test_invalid_ips_are_dropped(self):
         records, _ = parse_dnsx_output(
             line(host="www.example.com", a=["not-an-ip", "1.2.3.4"])
@@ -183,6 +226,8 @@ class TestBuildArgs:
             "-aaaa",
             "-cname",
             "-resp",
+            "-rcode",
+            "noerror,nxdomain",
             "-json",
             "-silent",
             "-auto-wildcard",

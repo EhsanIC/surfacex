@@ -17,9 +17,13 @@ MAX_ERROR_LENGTH = 500
 
 
 def _entry(hostname: str, record) -> dict:
+    status = getattr(record, "dns_status", None) or (
+        "resolved" if record.resolved else "error"
+    )
     return {
         "hostname": hostname,
-        "resolved": True,
+        "resolved": bool(record.resolved),
+        "dns_status": status,
         "ips": list(record.ips),
         "cname": record.cname,
     }
@@ -29,7 +33,9 @@ def run(domain: str, hostnames: list[str], runner) -> dict:
     """Run dnsx and return a ready-to-post DNS results body.
 
     ``runner`` is a ``DnsxRunner``. Every accepted hostname produces exactly one
-    entry: hosts with no dnsx output are emitted as ``resolved=False``.
+    entry: hosts with no dnsx output are emitted as ``resolved=False`` with
+    ``dns_status="error"`` (inconclusive), while dnsx-NXDOMAIN hosts carry
+    ``dns_status="nxdomain"``.
     """
     try:
         result = runner.resolve(hostnames, domain)
@@ -49,19 +55,26 @@ def run(domain: str, hostnames: list[str], runner) -> dict:
 
     entries: list[dict] = []
     resolved_count = 0
+    nxdomain_count = 0
     for hostname in result.hostnames:
         record = result.records.get(hostname)
         if record is not None and record.resolved:
             entries.append(_entry(hostname, record))
             resolved_count += 1
+        elif record is not None and getattr(record, "dns_status", None) == "nxdomain":
+            entries.append(_entry(hostname, record))
+            nxdomain_count += 1
         else:
-            # No output means NXDOMAIN, a wildcard-filtered name, or a failed
-            # lookup. Keep the host in the payload so the API can mark it
-            # checked-but-unresolved without deleting it or erasing old answers.
+            # No dnsx output (or an error status): the lookup is inconclusive
+            # — timeout, SERVFAIL, wildcard-filtered, or an older dnsx that
+            # drops NXDOMAIN JSON lines. Absence is never proof of NXDOMAIN,
+            # so report "error" and let the API keep the stored state. The
+            # host stays in the payload so dns_checked_at still moves.
             entries.append(
                 {
                     "hostname": hostname,
                     "resolved": False,
+                    "dns_status": "error",
                     "ips": [],
                     "cname": None,
                 }
@@ -76,6 +89,7 @@ def run(domain: str, hostnames: list[str], runner) -> dict:
                 "domain": domain,
                 "checked": len(result.hostnames),
                 "resolved": resolved_count,
+                "nxdomain": nxdomain_count,
                 "unresolved": len(result.hostnames) - resolved_count,
                 "invalid_hostnames": result.invalid_hostnames,
                 "out_of_domain": result.out_of_domain,

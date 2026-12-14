@@ -21,6 +21,9 @@ class DnsEntry:
     resolved: bool
     ips: list[str]
     cname: str | None
+    # "resolved" | "nxdomain" | "error". Only "nxdomain" proves the name is
+    # gone; "error" is inconclusive and must not change stored DNS state.
+    dns_status: str = "error"
 
 
 def clean_ips(values: Iterable[object]) -> list[str]:
@@ -52,11 +55,17 @@ def merge_dns_entries(entries: Iterable[DnsResultIn]) -> dict[str, DnsEntry]:
         hostname = normalize_hostname(item.hostname)
         if hostname is None:
             continue
+        # The status is authoritative when present: it keeps a contradictory
+        # resolved flag from turning an NXDOMAIN/error into a resolved host.
+        # Without it (older worker), resolved=true means resolved and every
+        # other entry is an inconclusive error, never an inferred NXDOMAIN.
+        status = item.dns_status or ("resolved" if item.resolved else "error")
         merged[hostname] = DnsEntry(
             hostname=hostname,
-            resolved=bool(item.resolved),
+            resolved=status == "resolved",
             ips=clean_ips(item.ips),
             cname=clean_cname(item.cname),
+            dns_status=status,
         )
     return merged
 

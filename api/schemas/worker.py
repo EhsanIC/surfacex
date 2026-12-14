@@ -1,6 +1,6 @@
 """Pydantic request models for the worker endpoints."""
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -11,10 +11,17 @@ class SubdomainIn(BaseModel):
 
 
 class DnsResultIn(BaseModel):
-    """One hostname's DNS answer, already parsed by the worker."""
+    """One hostname's DNS answer, already parsed by the worker.
+
+    ``dns_status`` distinguishes a proven NXDOMAIN from an inconclusive
+    lookup (timeout/SERVFAIL/absent). Older workers omit it; the API then
+    treats ``resolved=true`` as resolved and anything else as ``error`` —
+    never as NXDOMAIN.
+    """
 
     hostname: str
     resolved: bool = False
+    dns_status: Literal["resolved", "nxdomain", "error"] | None = None
     ips: list[str] = Field(default_factory=list)
     cname: str | None = None
 

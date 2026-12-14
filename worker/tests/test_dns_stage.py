@@ -39,12 +39,15 @@ def test_resolved_and_missing_hosts_both_appear(tmp_path):
     assert entries["www.example.com"] == {
         "hostname": "www.example.com",
         "resolved": True,
+        "dns_status": "resolved",
         "ips": ["1.2.3.4"],
         "cname": "example.com",
     }
+    # Absent from dnsx output: inconclusive, not proof of NXDOMAIN.
     assert entries["api.example.com"] == {
         "hostname": "api.example.com",
         "resolved": False,
+        "dns_status": "error",
         "ips": [],
         "cname": None,
     }
@@ -63,6 +66,26 @@ def test_cname_only_host_is_resolved(tmp_path):
 
     assert payload["dns"][0]["resolved"] is True
     assert payload["dns"][0]["cname"] == "example.com"
+
+
+def test_nxdomain_host_keeps_its_status(tmp_path):
+    stdout = json.dumps({"host": "gone.example.com", "status_code": "NXDOMAIN"})
+    runner, _ = runner_for(tmp_path, stdout)
+
+    payload = run("example.com", ["gone.example.com"], runner)
+
+    assert payload["dns"] == [
+        {
+            "hostname": "gone.example.com",
+            "resolved": False,
+            "dns_status": "nxdomain",
+            "ips": [],
+            "cname": None,
+        }
+    ]
+    assert payload["raw"]["dns"]["resolved"] == 0
+    assert payload["raw"]["dns"]["nxdomain"] == 1
+    assert payload["raw"]["dns"]["unresolved"] == 1
 
 
 def test_empty_output_marks_every_host_unresolved(tmp_path):

@@ -29,12 +29,22 @@ class DnsxError(Exception):
     """dnsx could not run, or returned output we cannot trust."""
 
 
+# Per-host DNS outcome sent to the API. Only "nxdomain" is positive proof a
+# name no longer exists; "error" means the lookup was inconclusive (timeout,
+# SERVFAIL, wildcard-filtered, or a dnsx build that drops NXDOMAIN JSON lines)
+# and the API must keep the previously stored state.
+DNS_STATUS_RESOLVED = "resolved"
+DNS_STATUS_NXDOMAIN = "nxdomain"
+DNS_STATUS_ERROR = "error"
+
+
 @dataclass
 class DnsRecord:
     hostname: str
     ips: list[str] = field(default_factory=list)
     cname: str | None = None
     resolved: bool = False
+    dns_status: str = DNS_STATUS_ERROR
 
 
 @dataclass
@@ -86,13 +96,36 @@ def _first_cname(value: object) -> str | None:
     return None
 
 
+def _dns_status(value: object) -> str:
+    """Map a dnsx ``status_code`` value to a SurfaceX dns_status.
+
+    dnsx JSON carries ``status_code`` (e.g. ``NOERROR``/``NXDOMAIN``). Older
+    builds may omit it; a line with no code and no NXDOMAIN evidence keeps the
+    historical meaning (dnsx answered, so the host counts as resolved). Any
+    other explicit code (SERVFAIL, REFUSED, ...) is inconclusive, not proof
+    of absence.
+    """
+    code = value.strip().upper() if isinstance(value, str) else ""
+    if code == "NXDOMAIN":
+        return DNS_STATUS_NXDOMAIN
+    if code in ("", "NOERROR"):
+        return DNS_STATUS_RESOLVED
+    return DNS_STATUS_ERROR
+
+
 def parse_dnsx_output(stdout: str) -> tuple[dict[str, DnsRecord], int]:
     """Parse dnsx JSONL into records keyed by normalized hostname.
 
     Returns ``(records, malformed_count)``. A malformed line is skipped, not
     fatal: one bad line should not throw away a whole scan. Any line that names
     a valid hostname means dnsx answered for it, so the host counts as resolved
-    even when the line carries no A, AAAA, or CNAME value.
+    even when the line carries no A, AAAA, or CNAME value — unless the line's
+    ``status_code`` says NXDOMAIN (or another error), which ``-rcode`` in
+    ``build_args`` makes dnsx emit as a JSON line.
+
+    Note: dnsx builds before the JSON ``-rcode`` fix (dnsx PR #1091) drop
+    NXDOMAIN hosts from JSON output entirely. Those hosts are simply absent
+    here and the DNS stage reports them as ``error``, never as NXDOMAIN.
     """
     records: dict[str, DnsRecord] = {}
     malformed = 0
@@ -128,7 +161,16 @@ def parse_dnsx_output(stdout: str) -> tuple[dict[str, DnsRecord], int]:
                 record.ips.append(ip)
         if cname is not None and record.cname is None:
             record.cname = cname
-        record.resolved = True
+        # Merge duplicate lines conservatively: a resolved answer wins over
+        # anything, NXDOMAIN wins over a bare error, and an error line never
+        # downgrades a host already known resolved or NXDOMAIN in this run.
+        status = _dns_status(data.get("status_code"))
+        if status == DNS_STATUS_RESOLVED:
+            record.dns_status = DNS_STATUS_RESOLVED
+            record.resolved = True
+        elif status == DNS_STATUS_NXDOMAIN and record.dns_status != DNS_STATUS_RESOLVED:
+            record.dns_status = DNS_STATUS_NXDOMAIN
+            record.resolved = False
 
     return records, malformed
 
@@ -178,6 +220,13 @@ def build_args(
         "-aaaa",
         "-cname",
         "-resp",
+        # Emit NXDOMAIN hosts as JSON lines too (status_code field), so the
+        # API can tell "name is gone" from "lookup inconclusive". Without
+        # this, NXDOMAIN hosts are absent from the output like timeouts.
+        # Builds without the JSON -rcode fix drop them anyway; the stage
+        # maps absent hosts to dns_status="error", which is fail-safe.
+        "-rcode",
+        "noerror,nxdomain",
         "-json",
         "-silent",
         "-auto-wildcard",

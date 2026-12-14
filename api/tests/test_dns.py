@@ -96,3 +96,29 @@ def test_dns_summary_ignores_discovery_jobs(admin, db) -> None:
 def test_dns_summary_unknown_program(admin) -> None:
     response = admin.get("/programs/999999/dns-summary")
     assert response.status_code == 404
+
+
+def test_merge_dns_entries_status_is_authoritative() -> None:
+    from schemas.worker import DnsResultIn
+    from services.dns import merge_dns_entries
+
+    merged = merge_dns_entries(
+        [
+            # Contradictory legacy flag: status wins over resolved=True.
+            DnsResultIn(hostname="a.example.com", resolved=True, dns_status="nxdomain"),
+            DnsResultIn(hostname="b.example.com", resolved=True, dns_status="error"),
+            # No status from an older worker: true -> resolved, false -> error
+            # (never an inferred NXDOMAIN).
+            DnsResultIn(hostname="c.example.com", resolved=True),
+            DnsResultIn(hostname="d.example.com", resolved=False),
+        ]
+    )
+
+    assert merged["a.example.com"].dns_status == "nxdomain"
+    assert merged["a.example.com"].resolved is False
+    assert merged["b.example.com"].dns_status == "error"
+    assert merged["b.example.com"].resolved is False
+    assert merged["c.example.com"].dns_status == "resolved"
+    assert merged["c.example.com"].resolved is True
+    assert merged["d.example.com"].dns_status == "error"
+    assert merged["d.example.com"].resolved is False

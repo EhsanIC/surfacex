@@ -18,6 +18,38 @@ The browser never sees the worker token or the database URL. The worker
 never sees database credentials. The API is the only thing that talks to
 Neon, and only the API enforces scope.
 
+## Portfolio demo mode
+
+For a public, recruiter-facing deployment with **sample data only**, set:
+
+- Render API: `PUBLIC_DEMO_MODE=true`
+- Vercel dashboard (Production): `NEXT_PUBLIC_PUBLIC_DEMO_MODE=true` —
+  this is a build-time flag, so set it **before** deploying/redeploying.
+
+The result: `/` serves an (intentionally near-empty) landing page, and the
+whole panel — Programs, Data, Queue, Jobs — is clickable with no login.
+Worker-token auth is **not** weakened: worker endpoints still require
+`WORKER_TOKEN`, and no worker needs to run for the demo. Anyone can create
+programs/jobs through the public panel, so only ever enable this on a
+database that contains the fake seed data and nothing real.
+
+Seed the sample data (6 programs — Ford, Tesla, SoundCloud, Netflix,
+Proton VPN, Spotify — with hosts, services, TLS, ports, jobs and change
+events) from your PC against the deployment database:
+
+```sql
+-- Neon SQL editor (direct connection), or psql:
+TRUNCATE programs RESTART IDENTITY CASCADE;
+```
+
+```powershell
+cd api
+.\.venv\Scripts\python.exe db\seed_mock.py
+```
+
+To go private again: set both flags to `false`, redeploy/rebuild, and the
+login gate returns. No code change involved.
+
 ## Security audit summary
 
 Already in place before the deployment-hardening pass:
@@ -82,6 +114,7 @@ never share, never put in dashboard/browser env.
 | `CHANGE_EVENT_RETENTION_DAYS` | `90` | No | Change events older than this are deleted opportunistically. |
 | `EXPORT_MAX_ROWS` | `50000` | No | CSV export hard row cap (checked before streaming). |
 | `DB_POOL_MIN_SIZE` / `DB_POOL_MAX_SIZE` / `DB_POOL_TIMEOUT_SECONDS` | `1` / `10` / `30` | No | Pool tuning; leave defaults on Render free. |
+| `PUBLIC_DEMO_MODE` | `false` | No | `true` only for the sample-data portfolio deployment (see above). |
 | `DEMO_MODE` | `false` | No | **Keep `false` in production.** `true` enables a second demo login. |
 | `DEMO_USERNAME` / `DEMO_PASSWORD` | empty | **Yes** if used | Only relevant locally with `DEMO_MODE=true`. |
 
@@ -99,6 +132,7 @@ Project root directory: `dashboard/`. Settings → Environment Variables:
 | --- | --- | --- | --- |
 | `API_URL` | Yes (production) | No | Server-side only (read by `next.config.ts` rewrites). `https://<your-service>.onrender.com`. Never rename to `NEXT_PUBLIC_*`; the browser only calls `/api/backend/*` on the Vercel origin. |
 | `NODE_ENV` | auto | No | Set by Vercel; enables the dev-only CSP allowances locally, never in production. |
+| `NEXT_PUBLIC_PUBLIC_DEMO_MODE` | `false` | No | `true` for the portfolio demo (build-time; redeploy after setting). Pairs with `PUBLIC_DEMO_MODE=true` on the API. Carries no secret. |
 
 Preview deployments: do **not** point previews at the production API.
 Either enable Vercel Deployment Protection for Preview deployments

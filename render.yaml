@@ -47,3 +47,8 @@ services:
       # Never enable the demo account on the public deployment.
       - key: DEMO_MODE
         value: "false"
+      # Portfolio demo deployment: public panel, sample data only (see
+      # DEPLOY.md "Portfolio demo mode"). Set to "false" for a private
+      # deployment holding real scan data.
+      - key: PUBLIC_DEMO_MODE
+        value: "true"

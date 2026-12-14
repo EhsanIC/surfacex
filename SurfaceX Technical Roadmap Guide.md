@@ -1,6 +1,6 @@
 # SurfaceX: Technical Roadmap Guide (v2)
 
-Guide for the implementing AI. It covers everything on the roadmap after the chained scan (already done). Read the whole thing before starting, then work one phase at a time.
+Guide for the implementing AI. It covers everything on the roadmap after the chained scan and Phase 2 change tracking (both already done — see Current state). Read the whole thing before starting, then work one phase at a time.
 
 This guide is the single source of truth. If the older roadmap checklist disagrees with it, this guide wins.
 
@@ -18,7 +18,9 @@ This guide is the single source of truth. If the older roadmap checklist disagre
 - Hosts: one row per hostname with sources, first and last seen, ips, cname, resolved, dns_checked_at and last_resolved_at.
 - Services: one row per host+port from httpx (status, title, tech, headers, final URL, wildcard and stale flags). Ports are 80 and 443 only.
 - HTTP eligibility is decided by the API: resolved, fresh within HTTP_DNS_RECENCY_DAYS (default 30) and in scope.
+- Change tracking (Phase 2, done): `changes` event log written by the API during ingest, `stage_baselines` quiet-first-run markers (backfilled only where data exists), `pending_title`/`pending_tech` debounce on `http_services`, per-host `dns_status` from the worker (only NXDOMAIN flips `resolved`), events list/counts/acknowledge endpoints, Data page "New changes" filter, and a changes timeline in the host modal.
 - Dashboard: Next.js (dashboard folder, bun), shadcn/ui, dark UI with a red accent. Pages: Programs, Queue, Jobs, Data. A centered host modal with keyboard triage exists.
+- Phase 0 remainder: stuck-job recovery uses `started_at` timeout + `attempts` (no `locked_at` lease/heartbeat yet).
 - Passive discovery never contacts the target. DNS contacts resolvers, HTTP contacts the target, and a ports stage will contact the target heavily. Treat that difference as a first-class concept (see Safety and scope).
 
 ## Principles for every phase
@@ -278,10 +280,10 @@ Goal: send useful, low-noise messages driven by Phase 2 events.
 
 ## Suggested order
 
-0. Phase 0: operational basics (leases, retries, services timestamps).
-1. Phase 1: Data page redesign (API endpoints first, then dashboard).
-2. Phase 2: change tracking (schema and ingest logic first, then UI).
-3. Phase 3: ports stage (worker, API, authorization flag, Queue button, UI).
+0. Phase 0: operational basics (leases, retries, services timestamps). Mostly in place (stuck-job timeout/attempts, service timestamps); lease/heartbeat still open.
+1. Phase 1: Data page redesign (API endpoints first, then dashboard). Done.
+2. Phase 2: change tracking (schema and ingest logic first, then UI). Done.
+3. Phase 3: ports stage (worker, API, authorization flag, Queue button, UI). Next.
 4. Phase 4: TLS first, then screenshots; banners only on request.
 5. Phase 5: search and filters.
 6. Phase 6: Telegram alerts.

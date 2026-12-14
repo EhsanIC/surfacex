@@ -43,11 +43,21 @@ class HttpResultIn(BaseModel):
     content_length: int | None = Field(default=None, ge=0)
 
 
+class PortResultIn(BaseModel):
+    """One open port on one scanned IP, already parsed by the worker."""
+
+    ip: str
+    port: int = Field(ge=1, le=65535)
+    protocol: str = "tcp"
+    is_cdn: bool = False
+
+
 class ResultsIn(BaseModel):
     stages_ran: list[str] = Field(default_factory=list)
     subdomains: list[SubdomainIn] = Field(default_factory=list)
     dns: list[DnsResultIn] = Field(default_factory=list)
     http: list[HttpResultIn] = Field(default_factory=list)
+    ports: list[PortResultIn] = Field(default_factory=list)
     raw: dict[str, Any] | None = None
 
 

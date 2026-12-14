@@ -37,7 +37,7 @@ def test_create_job_rejects_an_unsupported_stage(admin, db) -> None:
     program_id = make_program(admin)
 
     response = admin.post(
-        "/jobs", json={"program_id": program_id, "stage": "ports"}
+        "/jobs", json={"program_id": program_id, "stage": "nuclei"}
     )
     assert response.status_code == 422
     assert admin.get("/jobs").json() == []
@@ -315,7 +315,7 @@ def test_create_chained_job_rejects_unknown_stage(admin, db) -> None:
 
     response = admin.post(
         "/jobs",
-        json={"program_id": program_id, "stages": ["subdomains", "ports"]},
+        json={"program_id": program_id, "stages": ["subdomains", "nuclei"]},
     )
 
     assert response.status_code == 422

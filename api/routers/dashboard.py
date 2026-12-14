@@ -28,6 +28,7 @@ from schemas import (
     ProgramIn,
     ProgramOut,
     ProgramScopeIn,
+    ProgramSettingsIn,
     SubdomainOut,
 )
 from services.auth import require_admin
@@ -198,7 +199,27 @@ DATA_SQL = """
                    ORDER BY h.port
                ) FILTER (WHERE h.id IS NOT NULL),
                '[]'::jsonb
-           ) AS http
+           ) AS http,
+           COALESCE(
+               (
+                   SELECT jsonb_agg(
+                       jsonb_build_object(
+                           'ip', op.ip,
+                           'port', op.port,
+                           'protocol', op.protocol,
+                           'is_cdn', op.is_cdn,
+                           'first_seen', op.first_seen,
+                           'last_seen', op.last_seen,
+                           'last_checked_at', op.last_checked_at
+                       )
+                       ORDER BY op.ip, op.port
+                   )
+                   FROM open_ports op
+                   WHERE op.program_id = s.program_id
+                     AND op.ip = ANY(s.ips)
+               ),
+               '[]'::jsonb
+           ) AS ports
     FROM subdomains s
     JOIN programs p ON p.id = s.program_id
     LEFT JOIN http_services h
@@ -225,6 +246,7 @@ DATA_KEYS = [
     "is_new",
     "has_unacked_changes",
     "http",
+    "ports",
 ]
 
 # "Live web" is strict: at least one stored HTTP service is currently
@@ -243,13 +265,23 @@ PENDING_SQL = "s.dns_checked_at IS NULL"
 
 
 def _data_filters(
-    program_id: int | None, search: str, new_only: bool = False
+    program_id: int | None,
+    search: str,
+    new_only: bool = False,
+    port: int | None = None,
 ) -> tuple[list[str], list]:
     clauses: list[str] = []
     params: list = []
     if program_id is not None:
         clauses.append("s.program_id = %s")
         params.append(program_id)
+    if port is not None:
+        clauses.append(
+            "EXISTS (SELECT 1 FROM open_ports op "
+            "WHERE op.program_id = s.program_id AND op.port = %s "
+            "AND op.ip = ANY(s.ips))"
+        )
+        params.append(port)
     if new_only:
         clauses.append(
             "EXISTS (SELECT 1 FROM changes c "
@@ -371,6 +403,27 @@ def replace_program_scope(program_id: int, payload: ProgramScopeIn) -> dict:
     return _program(row)
 
 
+@router.put(
+    "/programs/{program_id}/settings", response_model=ProgramOut
+)
+def replace_program_settings(program_id: int, payload: ProgramSettingsIn) -> dict:
+    """Ports authorization/profile for a program (ports-specific settings)."""
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"""
+            UPDATE programs
+            SET ports_authorized = %s, port_profile = %s
+            WHERE id = %s
+            RETURNING {PROGRAM_COLUMNS}
+            """,
+            (payload.ports_authorized, payload.port_profile, program_id),
+        )
+        row = cur.fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="program not found")
+    return _program(row)
+
+
 # --- jobs -----------------------------------------------------------------
 
 SUPPORTED_STAGES = set(STAGE_ORDER)
@@ -407,18 +460,29 @@ def create_job(payload: JobIn) -> dict:
             # scope edit cannot land between the check and the job.
             with conn.transaction():
                 cur.execute(
-                    "SELECT name, scope, enabled_stages FROM programs WHERE id = %s",
+                    "SELECT name, scope, enabled_stages, ports_authorized "
+                    "FROM programs WHERE id = %s",
                     (payload.program_id,),
                 )
                 program = cur.fetchone()
                 if program is None:
                     raise HTTPException(status_code=404, detail="program not found")
 
-                program_name, scope, enabled_stages = program
+                program_name, scope, enabled_stages, ports_authorized = program
                 chain = _requested_chain(payload)
                 stages: list[str] = []
                 for stage in chain:
                     stages.extend(_validate_stage(stage, enabled_stages))
+                if "ports" in chain and not ports_authorized:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            "ports stage is not authorized for this program "
+                            "(ports_authorized=false); enable it in program "
+                            "settings after confirming the program allows "
+                            "port scanning"
+                        ),
+                    )
 
                 if payload.domain:
                     domain = normalize_hostname(payload.domain)
@@ -640,9 +704,13 @@ def data_counts(
         default=False,
         description="Only hostnames with an unacknowledged change event",
     ),
+    port: int | None = Query(
+        default=None, ge=1, le=65535,
+        description="Only hostnames with this open port on one of their IPs",
+    ),
 ) -> dict:
     """Counts for the live/pending/all chips, under the same filters."""
-    clauses, params = _data_filters(program_id, search, new_only=new)
+    clauses, params = _data_filters(program_id, search, new_only=new, port=port)
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     with connection() as conn, conn.cursor() as cur:
         cur.execute(
@@ -693,11 +761,15 @@ def list_data(
         default=False,
         description="Only hostnames with an unacknowledged change event",
     ),
+    port: int | None = Query(
+        default=None, ge=1, le=65535,
+        description="Only hostnames with this open port on one of their IPs",
+    ),
     limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     offset: int = Query(default=0, ge=0),
 ) -> list[dict]:
     """Flat inventory: one row per hostname across every program."""
-    clauses, params = _data_filters(program_id, search, new_only=new)
+    clauses, params = _data_filters(program_id, search, new_only=new, port=port)
     if id is not None:
         clauses.append("s.id = %s")
         params.append(id)

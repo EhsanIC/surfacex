@@ -16,13 +16,14 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from psycopg.types.json import Json
 
 from db import connection
-from db.settings import HTTP_DNS_RECENCY_DAYS
+from db.settings import HTTP_DNS_RECENCY_DAYS, PORTS_RECENCY_DAYS
 from schemas import FailIn, ResultsIn
 from services import stuck_jobs
 from services.auth import require_worker
 from services.dns import merge_dns_entries
 from services.hostnames import clean_source, in_scope, normalize_hostname
 from services.http import clean_http_entries
+from services.ports import clean_ip_list, clean_port_entries
 
 router = APIRouter(
     prefix="/worker/jobs",
@@ -32,7 +33,11 @@ router = APIRouter(
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_STAGES = {"subdomains", "dns", "http"}
+SUPPORTED_STAGES = {"subdomains", "dns", "ports", "http"}
+
+# Ports that may still be recorded for a CDN/WAF IP: naabu is told to limit
+# itself to these, and the API filters again so a worker cannot widen it.
+CDN_WEB_PORTS = (80, 443)
 
 # A service missed by this many completed HTTP runs is flagged stale, never
 # deleted. Only hosts actually checked by a completed run count as a miss.
@@ -131,6 +136,75 @@ def job_hostnames(job_id: int) -> dict:
             if in_scope(hostname, [domain])
         ]
     return {"id": job_id, "domain": domain, "hostnames": hostnames}
+
+
+@router.get("/{job_id}/ips")
+def job_ips(job_id: int) -> dict:
+    """Unique eligible IPs for a running ports job, plus the program profile.
+
+    Eligible means: an IP of a resolved, in-scope host of this job's domain
+    that has no completed ports check within ``PORTS_RECENCY_DAYS`` at the
+    program's current profile. An unauthorized program gets an empty list —
+    the worker scans nothing and the ingest gate explains why.
+    """
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT j.program_id, j.domain, j.status, j.stages,
+                   p.ports_authorized, p.port_profile
+            FROM jobs j JOIN programs p ON p.id = j.program_id
+            WHERE j.id = %s
+            """,
+            (job_id,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="job not found")
+        program_id, domain, status, stages, ports_authorized, profile = row
+        if status != "running":
+            raise HTTPException(
+                status_code=409, detail=f"job is {status!r}, not 'running'"
+            )
+
+        requested = set(stages or []) & SUPPORTED_STAGES
+        if requested != {"ports"}:
+            raise HTTPException(
+                status_code=409,
+                detail="job does not request the ports stage",
+            )
+
+        ips: list[str] = []
+        if ports_authorized:
+            cur.execute(
+                """
+                SELECT DISTINCT btrim(host_ip) AS ip
+                FROM subdomains s, unnest(s.ips) AS host_ip
+                WHERE s.program_id = %s
+                  AND s.resolved
+                  AND (s.hostname = %s
+                       OR right(s.hostname, length(%s) + 1) = '.' || %s)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM ip_port_checks c
+                      WHERE c.program_id = s.program_id
+                        AND c.ip = btrim(host_ip)
+                        AND c.profile = %s
+                        AND c.last_checked_at
+                            >= now() - (%s * interval '1 day')
+                  )
+                ORDER BY ip
+                """,
+                (program_id, domain, domain, domain, profile,
+                 PORTS_RECENCY_DAYS),
+            )
+            ips = [ip for (ip,) in cur.fetchall() if ip]
+
+    return {
+        "id": job_id,
+        "domain": domain,
+        "ips": ips,
+        "profile": profile,
+        "ports_authorized": bool(ports_authorized),
+    }
 
 
 def _baseline_exists(cur, *, program_id: int, domain: str, stage: str) -> bool:
@@ -967,6 +1041,273 @@ def _store_http_results(
     }
 
 
+def _ports_raw(payload: ResultsIn) -> dict:
+    raw = payload.raw or {}
+    section = raw.get("ports") if isinstance(raw, dict) else None
+    return section if isinstance(section, dict) else {}
+
+
+def _store_ports_results(
+    cur,
+    *,
+    job_id: int,
+    program_id: int,
+    domain: str,
+    scope: list[str],
+    payload: ResultsIn,
+) -> dict:
+    """Store open ports for a running ports job. One row per program+ip+port.
+
+    The API re-derives which IPs are eligible (resolved, in-scope hosts of
+    this job's domain) and drops everything else, so a worker cannot widen
+    the scan by inventing IPs. CDN IPs only ever store 80/443. A blocked or
+    failed run stores nothing and checks nothing; an incomplete run stores
+    positive evidence but records no checks and emits no events.
+    """
+    cur.execute(
+        "SELECT ports_authorized, port_profile FROM programs WHERE id = %s",
+        (program_id,),
+    )
+    row = cur.fetchone()
+    ports_authorized, profile = (row[0], row[1]) if row else (False, "top100")
+
+    raw_ports = _ports_raw(payload)
+    status = raw_ports.get("status")
+    blocked = status == "blocked"
+    tool_failed = status == "error"
+    completed_flag = raw_ports.get("completed")
+    if not isinstance(completed_flag, bool):
+        completed = status == "ok"
+    else:
+        completed = completed_flag and status == "ok"
+
+    entries = clean_port_entries(payload.ports)
+    invalid = len(payload.ports) - len(entries)
+
+    # Eligible IPs and their hosts, derived from stored state (authoritative):
+    # ip -> [(host_id, hostname, first_seen), ...] sorted by hostname.
+    cur.execute(
+        """
+        SELECT s.id, s.hostname, s.first_seen, btrim(ip)
+        FROM subdomains s, unnest(s.ips) AS ip
+        WHERE s.program_id = %s AND s.resolved
+          AND (s.hostname = %s
+               OR right(s.hostname, length(%s) + 1) = '.' || %s)
+        ORDER BY s.hostname, s.id
+        """,
+        (program_id, domain, domain, domain),
+    )
+    eligible: dict[str, list[tuple[int, str, Any]]] = {}
+    for host_id, hostname, first_seen, ip in cur.fetchall():
+        if in_scope(hostname, scope):
+            eligible.setdefault(ip, []).append((host_id, hostname, first_seen))
+
+    scoped = {
+        key: entry for key, entry in entries.items() if entry.ip in eligible
+    }
+    ignored = invalid + (len(entries) - len(scoped))
+    if ignored:
+        logger.warning(
+            "job %s: ignored %d invalid or ineligible port result(s)",
+            job_id,
+            ignored,
+        )
+
+    cdn_ips = {
+        entry.ip for entry in scoped.values() if entry.is_cdn
+    } | {
+        ip for ip in clean_ip_list(raw_ports.get("cdn_ips")) if ip in eligible
+    }
+    checked_ips = [
+        ip for ip in clean_ip_list(raw_ports.get("checked_ips"))
+        if ip in eligible
+    ]
+    if completed and not checked_ips and scoped:
+        # A worker that did not report its checked set still proved these
+        # IPs were scanned by reporting open ports on them.
+        checked_ips = sorted({entry.ip for entry in scoped.values()})
+
+    baselined = _baseline_exists(
+        cur, program_id=program_id, domain=domain, stage="ports"
+    )
+    track_changes = baselined and completed and ports_authorized and not blocked
+
+    # Folding threshold: hosts first seen after the last completed ports run
+    # for this domain (or after the baseline marker) fold their port events
+    # into their host_new instead of emitting separate port_new events.
+    fold_after = None
+    if track_changes:
+        cur.execute(
+            """
+            SELECT max(finished_at) FROM jobs
+            WHERE program_id = %s AND domain = %s AND status = 'done'
+              AND 'ports' = ANY(stages) AND id <> %s
+               AND finished_at IS NOT NULL
+            """,
+            (program_id, domain, job_id),
+        )
+        fold_after = cur.fetchone()[0]
+        if fold_after is None:
+            cur.execute(
+                "SELECT baseline_completed_at FROM stage_baselines "
+                "WHERE program_id = %s AND domain = %s AND stage = 'ports'",
+                (program_id, domain),
+            )
+            marker = cur.fetchone()
+            fold_after = marker[0] if marker else None
+
+    error = None
+    inserted_new = 0
+    responded_ips: set[str] = set()
+    cdn_filtered = 0
+
+    if blocked:
+        error = str(
+            raw_ports.get("error")
+            or "Ports stage is disabled on this worker (PORTS_ENABLED=false)"
+        )[:2000]
+    elif not ports_authorized:
+        error = (
+            "Ports are not authorized for this program "
+            "(ports_authorized=false); enable it in program settings "
+            "after confirming the program allows port scanning"
+        )
+    elif tool_failed:
+        error = str(raw_ports.get("error") or "naabu failed")[:2000]
+    else:
+        rows = []
+        for entry in scoped.values():
+            if entry.ip in cdn_ips and entry.port not in CDN_WEB_PORTS:
+                cdn_filtered += 1
+                continue
+            responded_ips.add(entry.ip)
+            rows.append(
+                {
+                    "ip": entry.ip,
+                    "port": entry.port,
+                    "protocol": entry.protocol,
+                    "is_cdn": entry.ip in cdn_ips,
+                }
+            )
+
+        if rows:
+            cur.execute(
+                """
+                INSERT INTO open_ports
+                    (program_id, ip, port, protocol, is_cdn,
+                     first_seen_job_id, last_job_id)
+                SELECT %s, r.ip, r.port, r.protocol, r.is_cdn, %s, %s
+                FROM jsonb_to_recordset(%s::jsonb) AS r(
+                    ip text, port integer, protocol text, is_cdn boolean)
+                ON CONFLICT (program_id, ip, port, protocol) DO UPDATE SET
+                    is_cdn = EXCLUDED.is_cdn,
+                    last_seen = now(),
+                    last_checked_at = now(),
+                    last_job_id = EXCLUDED.last_job_id
+                RETURNING id, ip, port, protocol, (xmax = 0) AS inserted
+                """,
+                (program_id, job_id, job_id, Json(rows)),
+            )
+            returned = cur.fetchall()
+            inserted_new = sum(1 for (*_, inserted) in returned if inserted)
+
+            if track_changes:
+                for port_id, ip, port, protocol, inserted in returned:
+                    if not inserted:
+                        continue
+                    hosts = eligible.get(ip) or []
+                    if (
+                        fold_after is not None
+                        and hosts
+                        and all(
+                            first_seen is not None and first_seen > fold_after
+                            for (_hid, _host, first_seen) in hosts
+                        )
+                    ):
+                        continue
+                    _record_change(
+                        cur,
+                        program_id=program_id,
+                        domain=domain,
+                        hostname=hosts[0][1] if hosts else ip,
+                        entity_type="port",
+                        entity_id=port_id,
+                        kind="port_new",
+                        old_value=None,
+                        new_value={
+                            "ip": ip,
+                            "port": port,
+                            "protocol": protocol,
+                        },
+                        job_id=job_id,
+                    )
+
+        if completed and checked_ips:
+            cur.execute(
+                """
+                INSERT INTO ip_port_checks
+                    (program_id, ip, last_checked_at, is_cdn, profile)
+                SELECT %s, c.ip, now(), c.ip = ANY(%s::text[]), %s
+                FROM jsonb_to_recordset(%s::jsonb) AS c(ip text)
+                ON CONFLICT (program_id, ip) DO UPDATE SET
+                    last_checked_at = now(),
+                    is_cdn = EXCLUDED.is_cdn,
+                    profile = EXCLUDED.profile
+                """,
+                (
+                    program_id,
+                    sorted(cdn_ips),
+                    profile,
+                    Json([{"ip": ip} for ip in checked_ips]),
+                ),
+            )
+
+        if completed and not checked_ips:
+            error = (
+                "0 IPs to check — no resolved in-scope IPs due for a "
+                "ports scan; run DNS first or wait out the recency window"
+            )
+
+    found = 0 if (blocked or tool_failed or not ports_authorized) else len(scoped)
+    cur.execute(
+        """
+        UPDATE jobs
+        SET status = 'done', finished_at = now(),
+            found = %s, new = %s, updated = %s, dropped = %s,
+            checked = %s, responded = %s, error = %s
+        WHERE id = %s
+        """,
+        (
+            found,
+            inserted_new,
+            max(0, found - inserted_new),
+            ignored + cdn_filtered,
+            len(checked_ips) if not (blocked or tool_failed) else 0,
+            len(responded_ips),
+            error,
+            job_id,
+        ),
+    )
+
+    if (
+        not baselined
+        and completed
+        and ports_authorized
+        and not blocked
+        and checked_ips
+    ):
+        _mark_baseline(cur, program_id=program_id, domain=domain, stage="ports")
+
+    return {
+        "status": "blocked" if blocked else "ok",
+        "checked": len(checked_ips) if not (blocked or tool_failed) else 0,
+        "responded": len(responded_ips),
+        "new": inserted_new,
+        "updated": max(0, found - inserted_new),
+        "ignored": ignored + cdn_filtered,
+    }
+
+
 def _should_chain(stage: str, payload: ResultsIn) -> bool:
     """Whether a completed job may queue its next chained stage.
 
@@ -977,7 +1318,10 @@ def _should_chain(stage: str, payload: ResultsIn) -> bool:
     """
     raw = payload.raw or {}
     section = raw.get(stage) if isinstance(raw, dict) else None
-    if stage in ("dns", "http") and isinstance(section, dict):
+    if stage in ("dns", "ports", "http") and isinstance(section, dict):
+        # A blocked ports job (global kill-switch) is a configuration
+        # skip, not a tool failure: status "blocked" != "error", so the
+        # chain continues to HTTP while the job row explains the block.
         return section.get("status") != "error"
     return True
 
@@ -1059,6 +1403,15 @@ def post_results(job_id: int, payload: ResultsIn) -> dict:
                 )
             elif stage == "dns":
                 result = _store_dns_results(
+                    cur,
+                    job_id=job_id,
+                    program_id=program_id,
+                    domain=domain,
+                    scope=scope,
+                    payload=payload,
+                )
+            elif stage == "ports":
+                result = _store_ports_results(
                     cur,
                     job_id=job_id,
                     program_id=program_id,

@@ -38,7 +38,7 @@ router = APIRouter(tags=["dashboard"], dependencies=[Depends(require_admin)])
 
 PROGRAM_COLUMNS = (
     "id, name, scope, enabled_stages, created_at, "
-    "ports_authorized, port_profile"
+    "ports_authorized, port_profile, tls_enabled"
 )
 PROGRAM_KEYS = [
     "id",
@@ -48,6 +48,7 @@ PROGRAM_KEYS = [
     "created_at",
     "ports_authorized",
     "port_profile",
+    "tls_enabled",
 ]
 
 # Jobs always carry the program name, so the dashboard can render a jobs table
@@ -351,11 +352,18 @@ def create_program(payload: ProgramIn) -> dict:
     with connection() as conn, conn.cursor() as cur:
         cur.execute(
             f"""
-            INSERT INTO programs (name, scope, ports_authorized, port_profile)
-            VALUES (%s, %s, %s, %s)
+            INSERT INTO programs
+                (name, scope, ports_authorized, port_profile, tls_enabled)
+            VALUES (%s, %s, %s, %s, %s)
             RETURNING {PROGRAM_COLUMNS}
             """,
-            (name, scope, payload.ports_authorized, payload.port_profile),
+            (
+                name,
+                scope,
+                payload.ports_authorized,
+                payload.port_profile,
+                payload.tls_enabled,
+            ),
         )
         row = cur.fetchone()
     return _program(row)
@@ -416,27 +424,42 @@ def replace_program_settings(program_id: int, payload: ProgramSettingsIn) -> dic
     """
     with connection() as conn, conn.cursor() as cur:
         cur.execute(
-            "SELECT enabled_stages FROM programs WHERE id = %s", (program_id,)
+            "SELECT enabled_stages, ports_authorized, port_profile, "
+            "tls_enabled FROM programs WHERE id = %s",
+            (program_id,),
         )
         existing = cur.fetchone()
         if existing is None:
             raise HTTPException(status_code=404, detail="program not found")
         enabled_stages = list(existing[0] or [])
-        if payload.ports_authorized and "ports" not in enabled_stages:
+        # Partial update: omitted fields keep their stored values.
+        ports_authorized = (
+            existing[1] if payload.ports_authorized is None
+            else payload.ports_authorized
+        )
+        port_profile = (
+            existing[2] if payload.port_profile is None else payload.port_profile
+        )
+        tls_enabled = (
+            existing[3] if payload.tls_enabled is None else payload.tls_enabled
+        )
+        if ports_authorized and "ports" not in enabled_stages:
             enabled_stages.append("ports")
-        elif not payload.ports_authorized:
+        elif not ports_authorized:
             enabled_stages = [s for s in enabled_stages if s != "ports"]
 
         cur.execute(
             f"""
             UPDATE programs
-            SET ports_authorized = %s, port_profile = %s, enabled_stages = %s
+            SET ports_authorized = %s, port_profile = %s, tls_enabled = %s,
+                enabled_stages = %s
             WHERE id = %s
             RETURNING {PROGRAM_COLUMNS}
             """,
             (
-                payload.ports_authorized,
-                payload.port_profile,
+                ports_authorized,
+                port_profile,
+                tls_enabled,
                 enabled_stages,
                 program_id,
             ),

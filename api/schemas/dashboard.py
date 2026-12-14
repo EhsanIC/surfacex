@@ -14,6 +14,7 @@ class ProgramIn(BaseModel):
     scope: list[str] = Field(min_length=1)
     ports_authorized: bool = False
     port_profile: PortProfile = "top100"
+    tls_enabled: bool = True
 
 
 class ProgramOut(BaseModel):
@@ -26,13 +27,15 @@ class ProgramOut(BaseModel):
     live_count: int = 0
     ports_authorized: bool = False
     port_profile: str = "top100"
+    tls_enabled: bool = True
 
 
 class ProgramSettingsIn(BaseModel):
-    """Ports settings edited from the program page."""
+    """Program settings edited from the program page (partial update)."""
 
-    ports_authorized: bool
-    port_profile: PortProfile
+    ports_authorized: bool | None = None
+    port_profile: PortProfile | None = None
+    tls_enabled: bool | None = None
 
 
 class ProgramScopeIn(BaseModel):
@@ -124,6 +127,14 @@ class DataHttpOut(BaseModel):
     changed: bool = False
     is_new: bool = False
     last_checked_at: datetime | None = None
+    tls_subject_dn: str | None = None
+    tls_issuer_dn: str | None = None
+    tls_sans: list[str] = Field(default_factory=list)
+    tls_not_before: datetime | None = None
+    tls_not_after: datetime | None = None
+    tls_fingerprint_sha256: str | None = None
+    tls_self_signed: bool = False
+    tls_mismatched: bool = False
 
 
 class DataPortOut(BaseModel):
@@ -208,6 +219,14 @@ class HttpServiceOut(BaseModel):
     first_seen: datetime
     last_seen: datetime
     last_checked_at: datetime
+    tls_subject_dn: str | None = None
+    tls_issuer_dn: str | None = None
+    tls_sans: list[str] = Field(default_factory=list)
+    tls_not_before: datetime | None = None
+    tls_not_after: datetime | None = None
+    tls_fingerprint_sha256: str | None = None
+    tls_self_signed: bool = False
+    tls_mismatched: bool = False
 
 
 class ChangeOut(BaseModel):

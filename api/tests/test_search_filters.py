@@ -173,3 +173,59 @@ def test_program_http_endpoint_accepts_q(admin, db) -> None:
 
     bad = admin.get(f"/programs/{acme}/http?q={quote('port:nope', safe='')}")
     assert bad.status_code == 400
+
+
+# --- CSV export ---------------------------------------------------------------
+
+def test_export_services_csv_escapes_formula_cells(admin, db) -> None:
+    import csv
+    import io
+
+    acme = seed(db)
+    add_service(db, acme, "api.example.com", 8443, title="=SUM(A1:A2)",
+                tech=("@evil",))
+
+    resp = admin.get("/data/export.csv?format=services")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("text/csv")
+    assert "surfacex-services.csv" in resp.headers["content-disposition"]
+
+    rows = list(csv.reader(io.StringIO(resp.text)))
+    assert rows[0][:3] == ["hostname", "program_name", "port"]
+    evil = [r for r in rows if r[2] == "8443"]
+    assert evil and evil[0][5] == "'=SUM(A1:A2)"
+    assert evil[0][6] == "'@evil"
+
+
+def test_export_hosts_csv_respects_q(admin, db) -> None:
+    import csv
+    import io
+
+    seed(db)
+    resp = admin.get(f"/data/export.csv?q={quote('tech:wordpress', safe='')}")
+    assert resp.status_code == 200
+    assert "surfacex-hosts.csv" in resp.headers["content-disposition"]
+
+    rows = list(csv.reader(io.StringIO(resp.text)))
+    assert rows[0][0] == "hostname"
+    assert [r[0] for r in rows[1:]] == ["www.example.com"]
+    # The hosts row carries both sources: HTTP services and open ports.
+    assert "8443" in rows[1][-1]
+
+
+def test_export_row_cap_is_a_friendly_400(admin, db, monkeypatch) -> None:
+    import routers.dashboard as dashboard_router
+
+    seed(db)
+    monkeypatch.setattr(dashboard_router, "EXPORT_MAX_ROWS", 1)
+
+    resp = admin.get("/data/export.csv")
+    assert resp.status_code == 400
+    assert "too large" in resp.json()["detail"]
+
+
+def test_export_invalid_q_is_a_friendly_400(admin, db) -> None:
+    seed(db)
+    resp = admin.get(f"/data/export.csv?q={quote('bogus:x', safe='')}")
+    assert resp.status_code == 400
+    assert "tech:wordpress" in resp.json()["detail"]

@@ -100,6 +100,44 @@ export async function apiFetch<T>(
   return data as T
 }
 
+/** Fetch a binary response (CSV export) with the same error handling. */
+export async function apiFetchBlob(path: string): Promise<Blob> {
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      credentials: "include",
+      cache: "no-store",
+    })
+  } catch {
+    throw new ApiError(0, UNREACHABLE_MESSAGE)
+  }
+
+  if (!response.ok) {
+    const text = await response.text()
+    let data: unknown = null
+    if (text) {
+      try {
+        data = JSON.parse(text)
+      } catch {
+        data = null
+      }
+    }
+    if (response.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("surfacex:unauthorized"))
+    }
+    const detail =
+      data && typeof data === "object" && "detail" in data
+        ? (data as { detail?: ErrorDetail }).detail
+        : undefined
+    throw new ApiError(
+      response.status,
+      detailMessage(detail, `Request failed (${response.status})`)
+    )
+  }
+
+  return response.blob()
+}
+
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     return error.message

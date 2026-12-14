@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, useSyncExternalStore } from "react"
-import { RefreshCwIcon, SearchIcon } from "lucide-react"
+import { DownloadIcon, RefreshCwIcon, SearchIcon } from "lucide-react"
 
 import { Button } from "@/components/atoms/button"
 import { Input } from "@/components/atoms/input"
@@ -18,6 +18,7 @@ import { useDataRows } from "@/hooks/use-data-rows"
 import { useDataServices } from "@/hooks/use-data-services"
 import { useHostSelection } from "@/hooks/use-host-selection"
 import { usePrograms } from "@/hooks/use-programs"
+import { apiFetchBlob, errorMessage } from "@/lib/api"
 import type { DataView } from "@/lib/types"
 
 const PAGE_SIZE = 50
@@ -174,6 +175,34 @@ export default function DataPage() {
     writeNewToUrl(next)
   }
 
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState<string | null>(null)
+
+  async function handleExport(currentQuery: string) {
+    setExporting(true)
+    setExportError(null)
+    try {
+      const params = new URLSearchParams({ format: mode, view })
+      if (programId !== null) {
+        params.set("program_id", String(programId))
+      }
+      if (currentQuery.trim()) {
+        params.set("q", currentQuery.trim())
+      }
+      const blob = await apiFetchBlob(`/data/export.csv?${params.toString()}`)
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement("a")
+      link.href = url
+      link.download = `surfacex-${mode}.csv`
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch (cause) {
+      setExportError(errorMessage(cause))
+    } finally {
+      setExporting(false)
+    }
+  }
+
   // One filtering path: the typed query plus chip-generated terms
   // (New changes -> new:, port input -> port:N) compose a single q string
   // sent to both views. Program/view remain structural params.
@@ -243,26 +272,39 @@ export default function DataPage() {
         title="Data"
         description="Every discovered hostname across programs, one row per subdomain with DNS and web data."
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              void reload()
-              void reloadServices()
-              void reloadCounts()
-              void reloadNewCounts()
-            }}
-            disabled={mode === "hosts" ? loading : servicesLoading}
-          >
-            <RefreshCwIcon />
-            Refresh
-          </Button>
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleExport(queryString)}
+              disabled={exporting}
+            >
+              <DownloadIcon />
+              {exporting ? "Exporting…" : `Export ${mode}`}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                void reload()
+                void reloadServices()
+                void reloadCounts()
+                void reloadNewCounts()
+              }}
+              disabled={mode === "hosts" ? loading : servicesLoading}
+            >
+              <RefreshCwIcon />
+              Refresh
+            </Button>
+          </div>
         }
       />
 
       <FormMessage
         message={
-          programsError ?? (mode === "hosts" ? error : servicesError)
+          programsError ??
+          (mode === "hosts" ? error : servicesError) ??
+          exportError
         }
       />
 

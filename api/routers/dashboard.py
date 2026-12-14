@@ -5,13 +5,20 @@ Every route here requires the admin session: the router carries
 in ``worker.py`` and never share these paths.
 """
 
+import csv
+import io
 from datetime import datetime
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import StreamingResponse
 
 from db import connection
-from db.settings import CHANGE_EVENT_RETENTION_DAYS, HTTP_DNS_RECENCY_DAYS
+from db.settings import (
+    CHANGE_EVENT_RETENTION_DAYS,
+    EXPORT_MAX_ROWS,
+    HTTP_DNS_RECENCY_DAYS,
+)
 from schemas import (
     STAGE_ORDER,
     ChangeAckIn,
@@ -401,6 +408,21 @@ def _data_filters(
         q_clauses, q_params = _host_search_clauses(query)
         clauses.extend(q_clauses)
         params.extend(q_params)
+    return clauses, params
+
+
+def _view_clauses(clauses, params, view, resolved, has_http):
+    """Live/pending/resolved/has-http clauses shared by /data and its export."""
+    if view == "pending":
+        clauses.append(PENDING_SQL)
+    elif view == "live":
+        clauses.append(LIVE_SQL)
+    elif view is None:
+        if resolved is not None:
+            clauses.append("s.resolved = %s")
+            params.append(resolved)
+        if has_http is not None:
+            clauses.append(HAS_HTTP_SQL if has_http else f"NOT {HAS_HTTP_SQL}")
     return clauses, params
 
 
@@ -938,16 +960,7 @@ def list_data(
     if id is not None:
         clauses.append("s.id = %s")
         params.append(id)
-    if view == "pending":
-        clauses.append(PENDING_SQL)
-    elif view == "live":
-        clauses.append(LIVE_SQL)
-    elif view is None:
-        if resolved is not None:
-            clauses.append("s.resolved = %s")
-            params.append(resolved)
-        if has_http is not None:
-            clauses.append(HAS_HTTP_SQL if has_http else f"NOT {HAS_HTTP_SQL}")
+    _view_clauses(clauses, params, view, resolved, has_http)
 
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     params.extend([limit, offset])
@@ -958,36 +971,11 @@ def list_data(
     return [dict(zip(DATA_KEYS, row)) for row in rows]
 
 
-@router.get("/data/services", response_model=list[DataServiceOut])
-def list_data_services(
-    program_id: int | None = Query(
-        default=None, description="Only services in this program"
-    ),
-    view: str | None = Query(
-        default=None, pattern="^(live|pending|all)$",
-        description="live (non-stale service) or pending (host never DNS-checked)",
-    ),
-    search: str = Query(default="", max_length=253),
-    new: bool = Query(default=False),
-    port: int | None = Query(
-        default=None, ge=1, le=65535,
-        description="Service port, or an open port on the host's IPs",
-    ),
-    q: str = Query(
-        default="",
-        max_length=1000,
-        description="Search syntax: tech:, port:, status:, title:, domain:, new:, cdn:",
-    ),
-    limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
-    offset: int = Query(default=0, ge=0),
-) -> list[dict]:
-    """Services view: one row per HTTP service, same ``q`` parser as hosts.
-
-    ``port:`` keeps the hosts semantics — the row's own service port OR an
-    open port found on the owning host's IPs — so a search narrows to the
-    same hosts in both views.
-    """
-    parsed = _parse_q(q)
+def _services_clauses(
+    *, program_id, view, search, new, port, parsed
+) -> tuple[list[str], list]:
+    """Filter clauses for services rows (aliases h/s/p), shared by the
+    services list and the CSV export so both always agree."""
     clauses: list[str] = []
     params: list = []
     if program_id is not None:
@@ -1066,7 +1054,43 @@ def list_data_services(
             "WHERE op.program_id = h.program_id AND op.ip = ANY(s.ips) "
             "AND op.is_cdn)"
         )
+    return clauses, params
 
+
+@router.get("/data/services", response_model=list[DataServiceOut])
+def list_data_services(
+    program_id: int | None = Query(
+        default=None, description="Only services in this program"
+    ),
+    view: str | None = Query(
+        default=None, pattern="^(live|pending|all)$",
+        description="live (non-stale service) or pending (host never DNS-checked)",
+    ),
+    search: str = Query(default="", max_length=253),
+    new: bool = Query(default=False),
+    port: int | None = Query(
+        default=None, ge=1, le=65535,
+        description="Service port, or an open port on the host's IPs",
+    ),
+    q: str = Query(
+        default="",
+        max_length=1000,
+        description="Search syntax: tech:, port:, status:, title:, domain:, new:, cdn:",
+    ),
+    limit: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    offset: int = Query(default=0, ge=0),
+) -> list[dict]:
+    """Services view: one row per HTTP service, same ``q`` parser as hosts.
+
+    ``port:`` keeps the hosts semantics — the row's own service port OR an
+    open port found on the owning host's IPs — so a search narrows to the
+    same hosts in both views.
+    """
+    parsed = _parse_q(q)
+    clauses, params = _services_clauses(
+        program_id=program_id, view=view, search=search, new=new, port=port,
+        parsed=parsed,
+    )
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     params.extend([limit, offset])
     with connection() as conn, conn.cursor() as cur:
@@ -1097,6 +1121,172 @@ def list_data_services(
         dict(zip(HTTP_SERVICE_KEYS + ["program_id", "program_name"], row))
         for row in rows
     ]
+
+
+def _csv_safe(value: object) -> str:
+    """One CSV cell; leading =,+,-,@ (after whitespace) are quote-prefixed so
+    scraped titles/hostnames cannot act as spreadsheet formulas."""
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        value = "; ".join(str(item) for item in value)
+    text = str(value)
+    if text.lstrip(" \t\r\n")[:1] in ("=", "+", "-", "@"):
+        return "'" + text
+    return text
+
+
+def _csv_line(values) -> str:
+    buffer = io.StringIO()
+    csv.writer(buffer, lineterminator="\n").writerow(
+        [_csv_safe(value) for value in values]
+    )
+    return buffer.getvalue()
+
+
+@router.get("/data/export.csv")
+def export_data_csv(
+    program_id: int | None = Query(default=None),
+    view: str | None = Query(default=None, pattern="^(live|pending|all)$"),
+    resolved: bool | None = Query(default=None),
+    has_http: bool | None = Query(default=None),
+    search: str = Query(default="", max_length=253),
+    new: bool = Query(default=False),
+    port: int | None = Query(default=None, ge=1, le=65535),
+    q: str = Query(default="", max_length=1000),
+    export_format: str = Query(
+        default="hosts", alias="format", pattern="^(hosts|services)$"
+    ),
+):
+    """Streamed CSV export under the current filters (hosts or services).
+
+    The matching row count is checked against EXPORT_MAX_ROWS first, so an
+    oversized export fails with a friendly message instead of a truncated
+    file. Rows then stream to the client in batches.
+    """
+    parsed = _parse_q(q)
+
+    if export_format == "services":
+        clauses, params = _services_clauses(
+            program_id=program_id, view=view, search=search, new=new,
+            port=port, parsed=parsed,
+        )
+        count_sql = (
+            "SELECT count(*) FROM http_services h "
+            "JOIN subdomains s ON s.program_id = h.program_id "
+            "AND s.hostname = h.hostname "
+            "JOIN programs p ON p.id = h.program_id "
+        )
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        header = [
+            "hostname", "program_name", "port", "scheme", "status_code",
+            "title", "tech", "url", "final_url", "wildcard", "stale",
+            "last_checked_at", "tls_subject_dn", "tls_issuer_dn", "tls_sans",
+            "tls_not_after", "tls_fingerprint_sha256",
+        ]
+
+        def row_values(row):
+            return [
+                row["hostname"], row["program_name"], row["port"],
+                row["scheme"], row["status_code"], row["title"],
+                "; ".join(row["tech"] or []), row["url"], row["final_url"],
+                row["wildcard"], row["stale"], row["last_checked_at"],
+                row["tls_subject_dn"], row["tls_issuer_dn"],
+                "; ".join(row["tls_sans"] or []), row["tls_not_after"],
+                row["tls_fingerprint_sha256"],
+            ]
+
+        keys = HTTP_SERVICE_KEYS + ["program_id", "program_name"]
+        data_sql = f"""
+            SELECT {HTTP_SERVICE_COLUMNS}, h.program_id AS program_id,
+                   p.name AS program_name
+            FROM http_services h
+            JOIN subdomains s
+              ON s.program_id = h.program_id AND s.hostname = h.hostname
+            JOIN programs p ON p.id = h.program_id
+            LEFT JOIN LATERAL (
+                SELECT j.id FROM jobs j
+                WHERE j.program_id = h.program_id
+                  AND 'http' = ANY(j.stages)
+                  AND j.status = 'done'
+                ORDER BY j.id DESC
+                LIMIT 1
+            ) latest ON true
+            {where}
+            ORDER BY h.hostname ASC, h.port ASC
+            LIMIT %s OFFSET %s
+        """
+    else:
+        clauses, params = _data_filters(
+            program_id, search, new_only=new, port=port, query=parsed
+        )
+        _view_clauses(clauses, params, view, resolved, has_http)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        count_sql = (
+            "SELECT count(*) FROM subdomains s "
+            "JOIN programs p ON p.id = s.program_id "
+        )
+        header = [
+            "hostname", "program_name", "sources", "ips", "cname",
+            "resolved", "dns_checked_at", "last_resolved_at", "first_seen",
+            "last_seen", "http_services", "open_ports",
+        ]
+
+        def row_values(row):
+            services = "; ".join(
+                f"{svc['port']} {svc['scheme']} {svc['status_code'] or ''} "
+                f"{svc['title'] or ''} [{', '.join(svc['tech'] or [])}]".strip()
+                for svc in (row["http"] or [])
+            )
+            open_ports = "; ".join(
+                f"{p['ip']}:{p['port']}/{p['protocol']}"
+                + (" (cdn)" if p["is_cdn"] else "")
+                for p in (row["ports"] or [])
+            )
+            return [
+                row["hostname"], row["program_name"],
+                "; ".join(row["sources"] or []),
+                "; ".join(row["ips"] or []), row["cname"], row["resolved"],
+                row["dns_checked_at"], row["last_resolved_at"],
+                row["first_seen"], row["last_seen"], services, open_ports,
+            ]
+
+        keys = DATA_KEYS
+        data_sql = DATA_SQL.format(where=where)
+
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(count_sql + where, params)
+        total = cur.fetchone()[0]
+        if total > EXPORT_MAX_ROWS:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Export too large ({total} rows; cap is "
+                    f"{EXPORT_MAX_ROWS}). Narrow your filters or apply a "
+                    "program filter, then export again."
+                ),
+            )
+
+    def generate():
+        with connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(data_sql, [*params, EXPORT_MAX_ROWS, 0])
+                yield _csv_line(header)
+                while rows := cur.fetchmany(500):
+                    for raw_row in rows:
+                        yield _csv_line(
+                            row_values(dict(zip(keys, raw_row)))
+                        )
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="surfacex-{export_format}.csv"'
+            )
+        },
+    )
 
 
 # --- HTTP services --------------------------------------------------------

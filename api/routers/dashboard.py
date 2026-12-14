@@ -35,8 +35,19 @@ from services.hostnames import in_scope, normalize_hostname, normalize_scope
 
 router = APIRouter(tags=["dashboard"], dependencies=[Depends(require_admin)])
 
-PROGRAM_COLUMNS = "id, name, scope, enabled_stages, created_at"
-PROGRAM_KEYS = ["id", "name", "scope", "enabled_stages", "created_at"]
+PROGRAM_COLUMNS = (
+    "id, name, scope, enabled_stages, created_at, "
+    "ports_authorized, port_profile"
+)
+PROGRAM_KEYS = [
+    "id",
+    "name",
+    "scope",
+    "enabled_stages",
+    "created_at",
+    "ports_authorized",
+    "port_profile",
+]
 
 # Jobs always carry the program name, so the dashboard can render a jobs table
 # without a second /programs request (one query instead of two round trips).
@@ -308,11 +319,11 @@ def create_program(payload: ProgramIn) -> dict:
     with connection() as conn, conn.cursor() as cur:
         cur.execute(
             f"""
-            INSERT INTO programs (name, scope)
-            VALUES (%s, %s)
+            INSERT INTO programs (name, scope, ports_authorized, port_profile)
+            VALUES (%s, %s, %s, %s)
             RETURNING {PROGRAM_COLUMNS}
             """,
-            (name, scope),
+            (name, scope, payload.ports_authorized, payload.port_profile),
         )
         row = cur.fetchone()
     return _program(row)

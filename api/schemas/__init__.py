@@ -10,6 +10,7 @@ from .dashboard import (
     ChangeOut,
     DataCountsOut,
     DataHttpOut,
+    DataPortOut,
     DataRowOut,
     DnsSummaryOut,
     HttpServiceOut,
@@ -19,6 +20,7 @@ from .dashboard import (
     ProgramIn,
     ProgramOut,
     ProgramScopeIn,
+    ProgramSettingsIn,
     SubdomainOut,
 )
 from .worker import (
@@ -38,6 +40,7 @@ __all__ = [
     "ChangeOut",
     "DataCountsOut",
     "DataHttpOut",
+    "DataPortOut",
     "DataRowOut",
     "DnsResultIn",
     "DnsSummaryOut",
@@ -51,6 +54,7 @@ __all__ = [
     "ProgramIn",
     "ProgramOut",
     "ProgramScopeIn",
+    "ProgramSettingsIn",
     "ResultsIn",
     "SubdomainIn",
     "SubdomainOut",

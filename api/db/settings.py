@@ -48,3 +48,7 @@ HTTP_DNS_RECENCY_DAYS = int_setting("HTTP_DNS_RECENCY_DAYS", 30)
 # Change events older than this are deleted opportunistically by the changes
 # read endpoints (there is no scheduler in the API process).
 CHANGE_EVENT_RETENTION_DAYS = int_setting("CHANGE_EVENT_RETENTION_DAYS", 90)
+
+# An IP scanned for ports within this many days (at the program's current
+# profile) is not scanned again until the window passes.
+PORTS_RECENCY_DAYS = int_setting("PORTS_RECENCY_DAYS", 14)

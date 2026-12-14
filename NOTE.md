@@ -22,6 +22,8 @@ bun run dev
 .\.venv\Scripts\python.exe main.py         # poll forever
 .\.venv\Scripts\python.exe main.py --once  # claim one job, then exit
 
+uv run uvicorn main:app --reload --reload-dir .
+
 
 Check	What it tells you	Tool
 DNS resolves	The name exists and points somewhere	dnsx / shuffledns
@@ -34,51 +36,38 @@ winget install -e --id Python.Python.3.13
 
 hy about the design of queue page i add a new design file i want something like that , don't chage the color or compoent of our project , build something like the design i give , insted chagne tabs for differetn stage i just  selete the items and then add them  to job base of the button 
 
+
 ~/.bun/bin/bun install -g --trust @opencode/cli
 C:\Users\NvDAdmin\.bun\bin\opencode
 C:\Users\NvDAdmin\.bun\bin\freebuff
 
 another.net: No recently DNS-resolved hosts in scope; run DNS first. This HTTP job will complete with zero results.
 
+powershell -c "irm bun.sh/install.ps1|iex"
+C:\Users\NvDAdmin\.bun\bin\bun.exe install -g --trust @opencode/cli
+C:\Users\NvDAdmin\.bun\bin\opencode
 
-INFO:     Waiting for application startup.
-2026-12-13 02:49:06,452 WARNING psycopg.pool: couldn't stop thread 'surfacex-api-worker-0' within 5.0 seconds
-ERROR:    Traceback (most recent call last):
-  File "C:\010011\projects\surfacex\api\.venv\Lib\site-packages\starlette\routing.py", line 661, in lifespan
-    async with self.lifespan_context(app) as maybe_state:
-               ~~~~~~~~~~~~~~~~~~~~~^^^^^
-  File "C:\Users\KATANA\AppData\Roaming\uv\python\cpython-3.14-windows-x86_64-none\Lib\contextlib.py", line 214, in __aenter__
-    return await anext(self.gen)
-           ^^^^^^^^^^^^^^^^^^^^^
-  File "C:\010011\projects\surfacex\api\.venv\Lib\site-packages\fastapi\routing.py", line 257, in merged_lifespan
-    async with original_context(app) as maybe_original_state:
-               ~~~~~~~~~~~~~~~~^^^^^
-  File "C:\Users\KATANA\AppData\Roaming\uv\python\cpython-3.14-windows-x86_64-none\Lib\contextlib.py", line 214, in __aenter__
-    return await anext(self.gen)
-           ^^^^^^^^^^^^^^^^^^^^^
-  File "C:\010011\projects\surfacex\api\.venv\Lib\site-packages\fastapi\routing.py", line 257, in merged_lifespan
-    async with original_context(app) as maybe_original_state:
-               ~~~~~~~~~~~~~~~~^^^^^
-  File "C:\Users\KATANA\AppData\Roaming\uv\python\cpython-3.14-windows-x86_64-none\Lib\contextlib.py", line 214, in __aenter__
-    return await anext(self.gen)
-           ^^^^^^^^^^^^^^^^^^^^^
-  File "C:\010011\projects\surfacex\api\.venv\Lib\site-packages\fastapi\routing.py", line 257, in merged_lifespan
-    async with original_context(app) as maybe_original_state:
-               ~~~~~~~~~~~~~~~~^^^^^
-  File "C:\Users\KATANA\AppData\Roaming\uv\python\cpython-3.14-windows-x86_64-none\Lib\contextlib.py", line 214, in __aenter__
-    return await anext(self.gen)
-           ^^^^^^^^^^^^^^^^^^^^^
-  File "C:\010011\projects\surfacex\api\main.py", line 25, in lifespan
-    open_pool()
-    ~~~~~~~~~^^
-  File "C:\010011\projects\surfacex\api\db\pool.py", line 64, in open_pool
-    pool.open(wait=True, timeout=timeout)
-    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "C:\010011\projects\surfacex\api\.venv\Lib\site-packages\psycopg_pool\pool.py", line 397, in open
-    self.wait(timeout=timeout)
-    ~~~~~~~~~^^^^^^^^^^^^^^^^^
-  File "C:\010011\projects\surfacex\api\.venv\Lib\site-packages\psycopg_pool\pool.py", line 163, in wait
-    raise PoolTimeout(f"pool initialization incomplete after {timeout} sec")
-psycopg_pool.PoolTimeout: pool initialization incomplete after 30 sec
+ok the next thing i want is the change the side bar , i want to chagne the Workspace to programs and add another of this and add the queue and jobs onther that 
 
-ERROR:    Application startup failed. Exiting. 
+#//
+how is the flow of the app , the http run only on the url that have IP ? right ? and the port scan is the same thing right ?
+and tell me how it work if the host don't have a ip ? what if the queue set for the just discovery and port scan ? it skip the dns step ? for now just tell me 
+
+ok what you think about changing this http://localhost:3000/data?host=6442 to a modal that in center so it show more info 
+
+
+i not open the ui but the api keep sending the request why ?
+INFO:     127.0.0.1:52181 - "GET /data?limit=50&offset=0&view=live&search=acme.example HTTP/1.1" 200 OK
+2026-12-13 11:41:20,746 INFO surfacex.timing: GET /data/counts 200 298.6 ms
+INFO:     127.0.0.1:52188 - "GET /data/counts?search=acme.example HTTP/1.1" 200 OK
+2026-12-13 11:41:20,903 INFO surfacex.timing: GET /data 200 457.3 ms
+INFO:     127.0.0.1:52187 - "GET /data?limit=50&offset=0&view=live&search=acme.example HTTP/1.1" 200 OK
+2026-12-13 11:41:36,085 INFO surfacex.timing: GET /data/counts 200 638.5 ms
+INFO:     127.0.0.1:52255 - "GET /data/counts?search=acme.example HTTP/1.1" 200 OK
+2026-12-13 11:41:36,971 INFO surfacex.timing: GET /data 200 1526.6 ms
+INFO:     127.0.0.1:52254 - "GET /data?limit=50&offset=0&view=live&search=acme.example HTTP/1.1" 200 OK
+2026-12-13 11:41:51,584 INFO surfacex.timing: GET /data/counts 200 1131.4 ms
+INFO:     127.0.0.1:52261 - "GET /data/counts?search=acme.example HTTP/1.1" 200 OK
+2026-12-13 11:41:52,149 INFO surfacex.timing: GET /data 200 1699.3 ms
+INFO:     127.0.0.1:52260 - "GET /data?limit=50&offset=0&view=live&search=acme.example HTTP/1.1" 200 OK
+

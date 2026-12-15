@@ -25,6 +25,24 @@ const contentSecurityPolicy = [
   "frame-ancestors 'none'",
 ].join("; ");
 
+// The landing page (/) is a verbatim port of design/landing_pgae.html,
+// which loads GSAP, Lenis, Three.js, Iconify and Google Fonts from CDNs.
+// It gets its own, route-scoped CSP allowing exactly those hosts; every
+// other route keeps the strict same-origin policy above. 'unsafe-eval' is
+// needed there for the dynamic import() of Three.js from esm.sh.
+const landingContentSecurityPolicy = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdnjs.cloudflare.com https://unpkg.com https://code.iconify.design https://esm.sh`,
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "img-src 'self' data: blob: https://hoirqrkdgbmvpwutwuwj.supabase.co",
+  "font-src 'self' data: https://fonts.gstatic.com",
+  `connect-src 'self' https://esm.sh https://unpkg.com https://api.iconify.design${isDev ? " ws:" : ""}`,
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
 const securityHeaders = [
   { key: "Content-Security-Policy", value: contentSecurityPolicy },
   { key: "X-Content-Type-Options", value: "nosniff" },
@@ -43,9 +61,19 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   async headers() {
+    const landingSecurityHeaders = securityHeaders.map((header) =>
+      header.key === "Content-Security-Policy"
+        ? { ...header, value: landingContentSecurityPolicy }
+        : header
+    );
     return [
       {
-        source: "/:path*",
+        source: "/",
+        headers: landingSecurityHeaders,
+      },
+      {
+        // Everything except "/" (negative lookahead for the empty path).
+        source: "/((?!$).*)",
         headers: securityHeaders,
       },
     ];

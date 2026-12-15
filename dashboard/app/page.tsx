@@ -1,18 +1,36 @@
 import type { Metadata } from "next"
+import { Orbitron, Sarpanch } from "next/font/google"
 
 import { LandingTemplate } from "@/components/templates/landing-template"
+import { cn } from "@/lib/utils"
+
+// Landing-only fonts (see --font-display / --font-landing in globals.css):
+// Orbitron for the hero headline, Sarpanch for everything else. Scoped to
+// this route's wrapper so the dashboard keeps Geist / Space Grotesk.
+const orbitron = Orbitron({
+  subsets: ["latin"],
+  variable: "--font-orbitron",
+  weight: ["500", "600"],
+})
+
+const sarpanch = Sarpanch({
+  subsets: ["latin"],
+  variable: "--font-sarpanch",
+  weight: ["400", "500", "600"],
+})
 
 export const metadata: Metadata = {
   title: {
-    absolute: "Trace0 / Cybersecurity Advisory",
+    absolute: "SurfaceX — See your whole surface",
   },
   description:
-    "Vulnerability research, adversarial assessments, and strategic cyber risk advisory — for organizations that treat threats as existential.",
+    "An attack surface scanner I built for authorized security programs. It maps subdomains, DNS, web services and ports, then shows what changed since the last scan.",
 }
 
-// Public landing page: components/templates/landing-template.tsx is a
-// verbatim port of design/landing_pgae.html. The dashboard panel under
-// /programs, /data, /queue and /jobs is unaffected.
 export default function Home() {
-  return <LandingTemplate />
+  return (
+    <div className={cn(orbitron.variable, sarpanch.variable)}>
+      <LandingTemplate />
+    </div>
+  )
 }

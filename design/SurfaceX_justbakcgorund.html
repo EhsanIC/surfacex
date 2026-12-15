@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en" class="antialiased">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SurfaceX: Attack surface mapping</title>
+<meta name="claude:search" content="Landing page for SurfaceX, a portfolio attack-surface scanner. A red space-themed hero opens onto glass sections covering the scan pipeline, the searchable host data page, the app's pages and a roadmap. Animated network-graph background.">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lenis@1.1.18/dist/lenis.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#050102;--fg:#f5f2f2;--muted:#a49a9b;--border:#2a1517;--accent:#ff3b3b;--panel:rgba(30,10,12,.45);
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*,*::before,*::after{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:"Geist",ui-sans-serif,system-ui,sans-serif;overflow-x:hidden}
+.serif{font-family:"Instrument Serif",Georgia,serif;font-weight:400}
+.mono{font-family:"Geist Mono",ui-monospace,Menlo,monospace}
+#graph{position:fixed;inset:0;z-index:0;pointer-events:none}
+.hero-bg{position:absolute;inset:0;background:
+ radial-gradient(ellipse 70% 38% at 50% 108%,#ff5a3c 0%,#d11a1f 22%,#6b0b10 48%,transparent 72%),
+ radial-gradient(ellipse 120% 60% at 50% 125%,#1a0204 40%,transparent 70%),
+ linear-gradient(#050102 0%,#12030a 55%,#2a0508 100%)}
+.limb{position:absolute;left:50%;bottom:-62vw;width:130vw;height:130vw;transform:translateX(-50%);border-radius:50%;
+ background:radial-gradient(circle at 50% 0%,#3a0709 0%,#150305 40%,#050102 70%);box-shadow:0 -2px 60px 6px rgba(255,70,50,.55),inset 0 3px 40px rgba(255,120,80,.35)}
+.slab{position:relative;max-width:1180px;margin:0 auto}
+.slab::before{content:"";position:absolute;inset:-18px;background:linear-gradient(180deg,rgba(255,255,255,.05),transparent 46%),rgba(14,4,6,.35);border:1px solid rgba(255,255,255,.08);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-radius:10px;box-shadow:0 18px 70px rgba(0,0,0,.4);pointer-events:none}
+.slab::after{content:"";position:absolute;inset:-18px;background:radial-gradient(900px 320px at 50% 0%,rgba(255,59,59,.12),transparent 62%);border-radius:10px;pointer-events:none}
+.inner{position:relative;z-index:1;padding:72px 24px}
+@media(min-width:768px){.inner{padding:104px 52px}}
+@media(max-width:768px){.slab::before,.slab::after{inset:0}}
+.card{border:1px solid var(--border);background:var(--panel);backdrop-filter:blur(8px);transition:border-color .4s}
+.card:hover{border-color:var(--accent)}
+.tag{font-size:10px;letter-spacing:.15em;text-transform:uppercase;color:var(--muted)}
+.btn-a{background:var(--accent);color:#120203}.btn-a:hover{background:#fff}
+.st{font:500 11px "Geist",sans-serif;padding:3px 8px;border-radius:3px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<script>tailwind.config={theme:{extend:{colors:{ac:"#ff3b3b"}}}}</script>
+</head>
+<body>
+<canvas id="graph"></canvas>
+
+<header class="fixed left-0 right-0 z-50 px-4 md:px-6" style="top:calc(env(safe-area-inset-top,0px) + 14px)">
+  <div class="flex items-center justify-between">
+    <a href="#top" class="flex items-center gap-3 font-semibold">
+      <span class="grid place-items-center w-9 h-9 rounded-lg bg-[#2a0c10] border border-[#6b1a20]" data-i="shield"></span>
+      <span class="leading-tight">SurfaceX<small class="block text-xs font-normal text-[var(--muted)]">Attack surface</small></span>
+    </a>
+    <nav class="hidden md:flex items-center gap-1 rounded-full bg-white/5 p-1 ring-1 ring-white/10 backdrop-blur text-sm">
+      <a href="#top" class="px-3 py-2 text-white/90 hover:text-white">Home</a>
+      <a href="#process" class="px-3 py-2 text-white/80 hover:text-white">Pipeline</a>
+      <a href="#data" class="px-3 py-2 text-white/80 hover:text-white">Data</a>
+      <a href="#modules" class="px-3 py-2 text-white/80 hover:text-white">App</a>
+      <a href="#roadmap" class="px-3 py-2 text-white/80 hover:text-white">Roadmap</a>
+      <a href="#access" class="ml-1 inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-2 font-medium text-neutral-900 hover:bg-white/90">Open dashboard <span data-i="arrow" class="w-4 h-4"></span></a>
+    </nav>
+    <a href="#access" class="md:hidden rounded-full bg-white px-4 py-2 text-sm font-medium text-neutral-900">Dashboard</a>
+  </div>
+</header>
+
+<main class="relative z-10">
+<!-- HERO -->
+<section id="top" class="relative isolate min-h-screen w-full overflow-hidden">
+  <div class="absolute inset-0 bg-black"></div>
+  <svg class="absolute inset-0 h-full w-full" viewBox="0 0 1400 880" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <path id="arc" d="M-20 50C560 90 1060 330 1370 900"/>
+      <linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1400" y2="880"><stop offset="0" stop-color="#9d1a14"/><stop offset=".4" stop-color="#ff4a24"/><stop offset=".68" stop-color="#ffe3a0"/><stop offset="1" stop-color="#ff7a2a"/></linearGradient>
+      <radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="1400" cy="900" r="780"><stop offset="0" stop-color="#ffa040" stop-opacity="1"/><stop offset=".35" stop-color="#ff5a1f" stop-opacity=".7"/><stop offset=".7" stop-color="#8a1208" stop-opacity=".25"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+      <clipPath id="side"><path d="M-20 50C560 90 1060 330 1370 900L1500 900L1500 -50L-20 -50Z"/></clipPath>
+      <filter id="b1" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="14"/></filter>
+      <filter id="b2" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="42"/></filter>
+      <filter id="b3" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3"/></filter>
+    </defs>
+    <rect width="1400" height="880" fill="url(#glow)" clip-path="url(#side)" opacity=".95"/>
+    <use href="#arc" fill="none" stroke="#ff3d1a" stroke-width="110" opacity=".3" filter="url(#b2)"/>
+    <use href="#arc" fill="none" stroke="url(#rim)" stroke-width="24" opacity=".85" filter="url(#b1)"/>
+    <use href="#arc" fill="none" stroke="url(#rim)" stroke-width="6" filter="url(#b3)"/>
+    <use href="#arc" fill="none" stroke="#fff1c9" stroke-width="1.6" opacity=".9"/>
+  </svg>
+  <div class="absolute inset-0 ring-1 ring-black/30 pointer-events-none"></div>
+  <div class="relative z-10 mx-auto max-w-7xl px-6 pt-32 pb-16 md:pt-40">
+    <div class="mx-auto max-w-3xl text-center">
+      <div class="hero-in mb-6 inline-flex items-center gap-3 rounded-full bg-white/10 px-2.5 py-2 ring-1 ring-white/15 backdrop-blur">
+        <span class="rounded-full bg-white/90 px-2 py-0.5 text-xs font-medium text-neutral-900">Portfolio</span>
+        <span class="text-sm font-medium text-white/90">Discovery, DNS and HTTP in one chained scan</span>
+      </div>
+      <h1 class="hero-in text-5xl sm:text-6xl lg:text-7xl font-normal leading-[1.05] tracking-tight text-white">Map your attack surface<br class="hidden sm:block"> before anyone else does</h1>
+      <p class="hero-in mx-auto mt-6 max-w-2xl text-base sm:text-lg text-white/80">SurfaceX takes a domain, finds its subdomains, resolves the IPs, probes the web services and lists what is exposed, all in one searchable table.</p>
+      <div class="hero-in mt-10 flex flex-col items-center justify-center gap-3 sm:flex-row sm:gap-4">
+        <a href="#access" class="inline-flex items-center gap-2 rounded-full border border-white/15 bg-neutral-900/80 px-6 py-4 text-sm font-medium text-white hover:bg-neutral-800">Open the dashboard <span data-i="arrow" class="w-4 h-4"></span></a>
+        <a href="#process" class="inline-flex items-center gap-2 px-5 py-3 text-sm font-medium text-white/90 hover:text-white">See how a scan works <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 4l14 8-14 8z"/></svg></a>
+      </div>
+    </div>
+    <div class="hero-in mx-auto mt-20 max-w-5xl text-center">
+      <p class="text-sm text-white/70">Built on open-source recon tools</p>
+      <div class="mono mt-6 flex flex-wrap items-center justify-center gap-3 text-sm text-white/80">
+        <span class="rounded-full border border-white/15 bg-white/5 px-4 py-2">shuffledns</span>
+        <span class="rounded-full border border-white/15 bg-white/5 px-4 py-2">dnsx</span>
+        <span class="rounded-full border border-white/15 bg-white/5 px-4 py-2">httpx</span>
+        <span class="rounded-full border border-dashed border-white/25 px-4 py-2 text-white/50">nuclei, planned</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ABOUT -->
+<section id="about" class="px-4 py-24 md:px-8"><div class="slab"><div class="inner grid gap-12 lg:grid-cols-12 lg:gap-20">
+  <div class="lg:col-span-5 rv">
+    <div class="tag mb-6 flex items-center gap-3 text-ac"><i class="w-1.5 h-1.5 bg-ac animate-pulse"></i>About</div>
+    <h2 class="serif text-4xl md:text-5xl leading-tight mb-6">Recon you can read at a glance.</h2>
+    <p class="text-sm leading-relaxed text-[var(--muted)]">SurfaceX is a portfolio project, not a product. I built it to see how recon tooling fits together, from the workers that run each stage to a dashboard that makes thousands of hosts easy to scan.</p>
+  </div>
+  <div id="about-grid" class="lg:col-span-7 grid gap-8 sm:grid-cols-2"></div>
+</div></div></section>
+
+<!-- PROCESS -->
+<section id="process" class="px-4 py-16 md:px-8"><div class="slab"><div class="inner text-center">
+  <h2 class="serif text-4xl md:text-6xl rv">One scan, four stages.</h2>
+  <p class="serif text-2xl md:text-3xl text-[var(--muted)] mt-2 mb-8 rv">Chained, so nothing is run by hand.</p>
+  <p class="mx-auto max-w-2xl text-sm leading-relaxed text-[var(--muted)] mb-14 rv">Pick a domain and SurfaceX moves it through each stage in order. Cancel works on pending jobs, and a domain with a job already running cannot be queued twice.</p>
+  <div id="steps" class="grid gap-px overflow-hidden border border-[var(--border)] bg-[var(--border)] text-left md:grid-cols-4"></div>
+</div></div></section>
+
+<!-- DATA -->
+<section id="data" class="px-4 py-16 md:px-8"><div class="slab"><div class="inner grid items-center gap-14 lg:grid-cols-2">
+  <div class="rv">
+    <div class="tag mb-6">Data</div>
+    <h2 class="serif text-4xl md:text-5xl leading-tight mb-6">Search hosts like you search Shodan.</h2>
+    <p class="mb-8 text-sm leading-relaxed text-[var(--muted)]">One row per host, with status, ports, title and technologies. Combine terms with AND and quote anything with spaces.</p>
+    <div class="mono space-y-2 text-xs text-[var(--muted)]">
+      <div><span class="text-ac">tech:</span>wordpress <span class="text-ac">port:</span>443</div>
+      <div><span class="text-ac">status:</span>200 <span class="text-ac">title:</span>"login page"</div>
+      <div><span class="text-ac">domain:</span>acme.io <span class="text-ac">new:</span>7d <span class="text-ac">cdn:</span>false</div>
+    </div>
+  </div>
+  <div class="overflow-hidden border border-[var(--border)] bg-black/60 shadow-2xl rv">
+    <div class="mono flex items-center justify-between border-b border-[var(--border)] bg-[var(--panel)] px-4 py-2 text-[10px] uppercase tracking-widest text-[var(--muted)]"><span>surfacex / data</span><span class="text-ac">60 live</span></div>
+    <div id="rows" class="overflow-x-auto"></div>
+  </div>
+</div></div></section>
+
+<!-- MODULES -->
+<section id="modules" class="px-4 py-16 md:px-8"><div class="slab"><div class="inner">
+  <div class="mb-12 text-center rv"><div class="tag mb-4">The app</div><h2 class="serif text-4xl md:text-5xl mb-4">Everything in one dashboard.</h2>
+  <p class="mx-auto max-w-xl text-sm text-[var(--muted)]">Four pages cover the whole loop, from choosing targets to reading results.</p></div>
+  <div id="mods" class="grid gap-6 md:grid-cols-2 lg:grid-cols-3"></div>
+</div></div></section>
+
+<!-- ROADMAP -->
+<section id="roadmap" class="px-4 py-16 md:px-8"><div class="slab"><div class="inner">
+  <div class="mb-12 text-center rv"><h2 class="serif text-4xl md:text-5xl mb-4">Roadmap</h2><p class="text-sm text-[var(--muted)]">Where SurfaceX is heading, in build order.</p></div>
+  <div id="road" class="grid gap-6 md:grid-cols-2 lg:grid-cols-4"></div>
+</div></div></section>
+
+<!-- ACCESS -->
+<section id="access" class="px-4 py-16 md:px-8"><div class="slab"><div class="inner flex flex-col items-center text-center">
+  <div class="tag mb-6 text-ac rv">Ready</div>
+  <h2 class="serif text-5xl md:text-7xl leading-none mb-6 rv">See your surface.</h2>
+  <p class="mb-10 max-w-lg text-sm leading-relaxed text-[var(--muted)] rv">Only scan domains you are authorized to test. SurfaceX is built for bug bounty scopes and your own infrastructure.</p>
+  <div class="flex flex-col items-center gap-5 sm:flex-row rv">
+    <a href="#" class="btn-a inline-flex items-center gap-3 px-8 py-4 text-xs font-medium uppercase tracking-widest transition-colors">Open dashboard <span data-i="arrow" class="w-4 h-4"></span></a>
+    <a href="#" class="border-b border-[var(--border)] pb-1 text-xs uppercase tracking-widest text-[var(--muted)] hover:border-white hover:text-white">View source on GitHub</a>
+  </div>
+  <footer class="tag mt-24 flex w-full flex-col items-center justify-between gap-4 border-t border-[var(--border)] pt-8 md:flex-row"><span>SurfaceX, a portfolio project</span><span>Attack surface management</span></footer>
+</div></div></section>
+</main>
+
+<script>
+const P={shield:'<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+arrow:'<path d="M5 12h14m-7-7 7 7-7 7"/>',
+folder:'<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/>',
+list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+db:'<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
+globe:'<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+dl:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+link:'<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+git:'<circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v3a3 3 0 0 0 3 3h6"/>'};
+const ic=(n,s=22)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${P[n]}</svg>`;
+document.querySelectorAll('[data-i]').forEach(e=>e.innerHTML=ic(e.dataset.i,e.classList.contains('w-4')?16:16)+'');
+document.querySelectorAll('[data-i="shield"]').forEach(e=>{e.style.color='#ff4d5a'});
+const $=s=>document.querySelector(s);
+
+$('#about-grid').innerHTML=[
+['link','Chained scans','Discovery, DNS and HTTP run in order from a single click.'],
+['db','One row per host','Status, ports, title and technologies sit in the same table.'],
+['search','Searchable','Filter by tech, port, status or title without leaving the page.'],
+['git','Easy to extend','New stages like ports and nuclei plug into the same chain.']
+].map(([i,t,d])=>`<div class="rv flex flex-col gap-3 border-t border-[var(--border)] pt-4"><span class="text-ac">${ic(i,24)}</span><h3 class="text-sm font-medium">${t}</h3><p class="text-xs leading-relaxed text-[var(--muted)]">${d}</p></div>`).join('');
+
+$('#steps').innerHTML=[
+['Discover','Collects subdomains for each domain you select.','subdomains'],
+['Resolve','Checks which names are alive and records their IPs.','shuffledns, dnsx'],
+['Probe','Reads status, title, headers, final URL and technologies.','httpx, ports 80 and 443'],
+['Review','Search, filter by program, and export the host list.','csv export']
+].map(([t,d,m],i)=>`<div class="rv step relative bg-[#0b0304] p-6"><i class="bar absolute left-0 top-0 h-0.5 w-full origin-left scale-x-0 bg-ac"></i><span class="mono text-xs text-ac">0${i+1}</span><h3 class="mt-3 mb-2 text-lg font-medium">${t}</h3><p class="mb-6 text-xs leading-relaxed text-[var(--muted)]">${d}</p><span class="tag mono">${m}</span></div>`).join('');
+
+const rows=[['app.acme.io','Acme Production','Live · 200','#3ddc97','Acme Dashboard',['React','Nginx']],['api.acme.io','Acme Production','Live · 200','#3ddc97','Acme API',['Kong','Go']],['auth.acme.io','Acme Production','Redirect · 302','#f2b84b','Sign in',['Django','Python']],['staging.acme.io','Acme Production','Forbidden · 403','#ff6b6b','Forbidden',['Nginx']]];
+$('#rows').innerHTML='<table class="w-full min-w-[480px] text-left text-xs">'+rows.map(r=>`<tr class="border-b border-[var(--border)]"><td class="p-3"><div class="mono text-[13px] font-medium">${r[0]}<span class="ml-2 rounded-sm bg-emerald-400/10 px-2 py-0.5 text-[10px] text-emerald-300">New</span></div><div class="text-[10px] text-[var(--muted)]">${r[1]}</div></td><td class="p-3"><span class="st" style="color:${r[3]};background:${r[3]}22">${r[2]}</span></td><td class="p-3"><div class="font-medium">${r[4]}</div>${r[5].map(t=>`<span class="mr-1 mt-1 inline-block border border-[var(--border)] px-2 text-[10px]">${t}</span>`).join('')}</td></tr>`).join('')+'</table>';
+
+$('#mods').innerHTML=[
+['folder','Programs','Group domains by target so each scope stays separate.','Scope|Domains|Programs'],
+['list','Queue','Select domains, pick a stage and watch pending jobs.','Discovery|DNSX|All'],
+['db','Data','Every host as one row with search and filters.','Search|Status|Tech'],
+['bell','Jobs','Each run logged with its stage and result.','Stages|Logs|Cancel'],
+['git','Change tracking','New hosts are flagged so you start with what changed.','New|7d|Diff'],
+['dl','Export','Download the filtered host list when you need it elsewhere.','Hosts|CSV|Filtered']
+].map(([i,t,d,g])=>`<div class="card rv group flex flex-col p-6"><span class="mb-6 text-ac">${ic(i,24)}</span><h3 class="mb-2 text-base font-medium">${t}</h3><p class="mb-6 flex-1 text-xs leading-relaxed text-[var(--muted)]">${d}</p><div class="tag flex justify-between gap-2 border-t border-[var(--border)] pt-4">${g.split('|').map(x=>`<span>${x}</span>`).join('<span class="opacity-30">•</span>')}</div></div>`).join('');
+
+$('#road').innerHTML=[
+['Building','Chained scan','Discovery, DNS and HTTP run as one job, with simple cancel rules.',1],
+['Next','Data page redesign','Host, domain and service layers with faster search.',0],
+['Next','Change tracking','Flag new and changed hosts between scans.',0],
+['Later','More stages','Port scan, nuclei findings, Telegram alerts and scheduled rescans.',0]
+].map(([s,t,d,f])=>`<div class="rv flex flex-col p-8 ${f?'relative border border-ac/50 bg-ac/5 shadow-[0_0_40px_rgba(255,59,59,.12)]':'border border-[var(--border)] bg-[#0b0304]'}">${f?'<i class="absolute bottom-0 left-0 top-0 w-0.5 bg-ac"></i>':''}<div class="tag mb-3 ${f?'text-ac':''}">${s}</div><h3 class="serif mb-6 text-3xl">${t}</h3><p class="text-xs leading-relaxed text-[var(--muted)]">${d}</p></div>`).join('');
+
+/* background network graph */
+(function(){const c=$('#graph'),x=c.getContext('2d');let W,H,N=[];const rm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function size(){W=c.width=innerWidth;H=c.height=innerHeight;N=Array.from({length:Math.min(90,Math.floor(W*H/16000))},()=>({x:Math.random()*W,y:Math.random()*H,vx:(Math.random()-.5)*.25,vy:(Math.random()-.5)*.25}))}
+function f(){x.clearRect(0,0,W,H);for(const a of N){if(!rm){a.x+=a.vx;a.y+=a.vy;if(a.x<0||a.x>W)a.vx*=-1;if(a.y<0||a.y>H)a.vy*=-1}
+x.fillStyle='rgba(255,90,80,.55)';x.beginPath();x.arc(a.x,a.y,1.4,0,6.3);x.fill();
+for(const b of N){const d=Math.hypot(a.x-b.x,a.y-b.y);if(d<130){x.strokeStyle=`rgba(255,70,70,${.14*(1-d/130)})`;x.beginPath();x.moveTo(a.x,a.y);x.lineTo(b.x,b.y);x.stroke()}}}
+if(!rm)requestAnimationFrame(f)}
+size();f();addEventListener('resize',()=>{size();if(rm)f()})})();
+
+/* motion */
+if(window.gsap&&window.ScrollTrigger){gsap.registerPlugin(ScrollTrigger);
+ gsap.from('.hero-in',{y:24,opacity:0,duration:1,stagger:.12,ease:'power3.out',delay:.1});
+ ScrollTrigger.batch('.rv',{start:'top 88%',once:true,onEnter:b=>gsap.from(b,{y:30,opacity:0,duration:.9,stagger:.1,ease:'power3.out',clearProps:'all'})});
+ ScrollTrigger.create({trigger:'#steps',start:'top 75%',once:true,onEnter:()=>gsap.to('.bar',{scaleX:1,duration:.9,stagger:.25,ease:'power2.out'})});
+ if(window.Lenis){const l=new Lenis({lerp:.1});l.on('scroll',ScrollTrigger.update);gsap.ticker.add(t=>l.raf(t*1000));gsap.ticker.lagSmoothing(0);
+  document.querySelectorAll('a[href^="#"]').forEach(a=>a.addEventListener('click',e=>{const h=a.getAttribute('href');if(h.length>1){e.preventDefault();l.scrollTo(h,{duration:1.6})}}))}
+}else{document.querySelectorAll('.bar').forEach(b=>b.style.transform='scaleX(1)')}
+</script>
+</body>
+</html>

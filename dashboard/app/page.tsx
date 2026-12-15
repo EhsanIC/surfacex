@@ -1,33 +1,38 @@
-import Link from "next/link";
+import type { Metadata } from "next"
+import { Orbitron, Sarpanch } from "next/font/google"
 
-import { Badge } from "@/components/atoms/badge";
-import { Button } from "@/components/atoms/button";
+import { LandingTemplate } from "@/components/templates/landing-template"
+import { cn } from "@/lib/utils"
 
-// Public landing page (portfolio demo). Intentionally empty for now: a
-// title, one line of context, and the way into the dashboard. Sample-data
-// highlights can be added here later without touching the panel.
+// Landing-only fonts, scoped to this route's wrapper (see LandingTemplate):
+// Orbitron for the hero headline, Sarpanch for everything else. The
+// dashboard keeps its Geist / Space Grotesk setup untouched.
+const orbitron = Orbitron({
+  subsets: ["latin"],
+  variable: "--font-orbitron",
+  weight: ["500", "600", "700"],
+})
+
+const sarpanch = Sarpanch({
+  subsets: ["latin"],
+  variable: "--font-sarpanch",
+  weight: ["400", "500", "600"],
+})
+
+export const metadata: Metadata = {
+  title: {
+    absolute: "SurfaceX — See your whole surface",
+  },
+  description:
+    "SurfaceX is a low-risk attack surface scanner for authorized security programs: subdomains, DNS, HTTP services, ports and change tracking, built to touch the target as little as possible.",
+}
+
+// Public landing page (portfolio case study). The dashboard panel under
+// /programs, /data, /queue and /jobs is unaffected by this page.
 export default function Home() {
   return (
-    <main className="flex min-h-svh flex-col items-center justify-center gap-6 p-6 text-center">
-      <Badge variant="outline">Portfolio demo · sample data</Badge>
-      <div className="flex flex-col items-center gap-3">
-        <h1 className="font-heading text-4xl font-medium tracking-tight">
-          SurfaceX
-        </h1>
-        <p className="max-w-md text-sm text-muted-foreground">
-          A low-risk attack surface scanner for authorized security
-          programs — subdomains, DNS, HTTP services, ports and change
-          tracking, with sample data for you to explore.
-        </p>
-      </div>
-      <div className="flex items-center gap-3">
-        <Button size="lg" render={<Link href="/programs" />}>
-          Open dashboard
-        </Button>
-        <Button size="lg" variant="outline" render={<Link href="/data" />}>
-          Explore data
-        </Button>
-      </div>
-    </main>
-  );
+    <div className={cn(orbitron.variable, sarpanch.variable)}>
+      <LandingTemplate />
+    </div>
+  )
 }

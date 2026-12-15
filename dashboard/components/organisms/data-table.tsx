@@ -35,7 +35,7 @@ export function DataTable({
   showProgram = true,
   onSelectHost,
 }: DataTableProps) {
-  if (loading) {
+  if (loading && rows.length === 0) {
     return (
       <div className="space-y-2">
         <Skeleton className="h-8 w-full" />
@@ -60,13 +60,13 @@ export function DataTable({
   }
 
   return (
-    <Table>
+    <Table aria-busy={loading} className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
       <TableHeader>
         <TableRow>
           <TableHead>Host</TableHead>
-          <TableHead>Status</TableHead>
+          <TableHead className="hidden sm:table-cell">Status</TableHead>
           <TableHead>Title / Technologies</TableHead>
-          <TableHead>Last seen</TableHead>
+          <TableHead className="hidden md:table-cell">Last seen</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -101,8 +101,11 @@ export function DataTable({
                     {row.program_name}
                   </Link>
                 ) : null}
+                <div className="mt-1 sm:hidden">
+                  <HostStatus row={row} />
+                </div>
               </TableCell>
-              <TableCell>
+              <TableCell className="hidden sm:table-cell">
                 <HostStatus row={row} />
               </TableCell>
               <TableCell className="max-w-64">
@@ -117,7 +120,7 @@ export function DataTable({
                 </div>
               </TableCell>
               <TableCell
-                className="whitespace-nowrap text-muted-foreground"
+                className="hidden whitespace-nowrap text-muted-foreground md:table-cell"
                 title={formatDate(row.last_seen)}
               >
                 {formatRelativeTime(row.last_seen)}

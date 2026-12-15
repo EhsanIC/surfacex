@@ -44,7 +44,7 @@ export function DataServicesTable({
   loading,
   filtered,
 }: DataServicesTableProps) {
-  if (loading) {
+  if (loading && rows.length === 0) {
     return (
       <div className="space-y-2">
         <Skeleton className="h-8 w-full" />
@@ -68,15 +68,15 @@ export function DataServicesTable({
   }
 
   return (
-    <Table>
+    <Table aria-busy={loading} className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
       <TableHeader>
         <TableRow>
           <TableHead>Host</TableHead>
           <TableHead>Port</TableHead>
           <TableHead>Status</TableHead>
           <TableHead>Title / Technologies</TableHead>
-          <TableHead>Final URL</TableHead>
-          <TableHead>Last checked</TableHead>
+          <TableHead className="hidden lg:table-cell">Final URL</TableHead>
+          <TableHead className="hidden md:table-cell">Last checked</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -120,13 +120,13 @@ export function DataServicesTable({
                 <TagList values={row.tech} limit={2} />
               </div>
             </TableCell>
-            <TableCell className="max-w-48">
+            <TableCell className="hidden max-w-48 lg:table-cell">
               <span className="block truncate font-mono text-[0.625rem] text-muted-foreground" title={row.final_url ?? undefined}>
                 {row.final_url ?? row.url}
               </span>
             </TableCell>
             <TableCell
-              className="whitespace-nowrap text-muted-foreground"
+              className="hidden whitespace-nowrap text-muted-foreground md:table-cell"
               title={formatDate(row.last_checked_at)}
             >
               {formatRelativeTime(row.last_checked_at)}

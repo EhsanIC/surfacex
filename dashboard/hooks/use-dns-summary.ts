@@ -1,63 +1,13 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
-
-import { errorMessage } from "@/lib/api"
-import { cachedApiFetch } from "@/lib/query-cache"
+import { useApiQuery } from "@/hooks/use-api-query"
 import type { DnsSummary } from "@/lib/types"
 
 export function useDnsSummary(programId: number, refreshInterval?: number) {
-  const [summary, setSummary] = useState<DnsSummary | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
-  const load = useCallback(
-    async (silent = false, force = false) => {
-      if (!silent) {
-        setLoading(true)
-      }
-      setError(null)
-
-      try {
-        const data = await cachedApiFetch<DnsSummary>(
-          `/programs/${programId}/dns-summary`,
-          { force }
-        )
-        setSummary(data)
-      } catch (cause) {
-        setError(errorMessage(cause))
-      } finally {
-        if (!silent) {
-          setLoading(false)
-        }
-      }
-    },
-    [programId]
+  const { data, loading, error, reload } = useApiQuery<DnsSummary>(
+    `/programs/${programId}/dns-summary`,
+    { refreshInterval }
   )
 
-  useEffect(() => {
-    void load()
-  }, [load])
-
-  useEffect(() => {
-    if (!refreshInterval) {
-      return
-    }
-
-    const timer = window.setInterval(() => {
-      if (document.hidden) {
-        return
-      }
-      void load(true, true)
-    }, refreshInterval)
-
-    return () => window.clearInterval(timer)
-  }, [load, refreshInterval])
-
-  const reload = useCallback(
-    (silent = false) => load(silent, true),
-    [load]
-  )
-
-  return { summary, loading, error, reload }
+  return { summary: data, loading, error, reload }
 }

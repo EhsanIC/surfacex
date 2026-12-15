@@ -55,16 +55,18 @@ function SortHead({
   sort,
   order,
   onSort,
+  className,
 }: {
   label: string
   column: HttpSort
   sort: HttpSort
   order: "asc" | "desc"
   onSort: (column: HttpSort) => void
+  className?: string
 }) {
   const active = sort === column
   return (
-    <TableHead>
+    <TableHead className={className}>
       <button
         type="button"
         onClick={() => onSort(column)}
@@ -93,7 +95,7 @@ export function HttpServicesTable({
   onSort,
   onFindSubdomain,
 }: HttpServicesTableProps) {
-  if (loading) {
+  if (loading && services.length === 0) {
     return (
       <div className="space-y-2">
         <Skeleton className="h-8 w-full" />
@@ -118,7 +120,7 @@ export function HttpServicesTable({
   }
 
   return (
-    <Table>
+    <Table aria-busy={loading} className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
       <TableHeader>
         <TableRow>
           <TableHead>Host</TableHead>
@@ -142,6 +144,7 @@ export function HttpServicesTable({
             sort={sort}
             order={order}
             onSort={onSort}
+            className="hidden md:table-cell"
           />
           <SortHead
             label="Final URL"
@@ -149,8 +152,9 @@ export function HttpServicesTable({
             sort={sort}
             order={order}
             onSort={onSort}
+            className="hidden lg:table-cell"
           />
-          <TableHead>Last checked</TableHead>
+          <TableHead className="hidden xl:table-cell">Last checked</TableHead>
           <TableHead className="text-right">Subdomain</TableHead>
         </TableRow>
       </TableHeader>
@@ -201,11 +205,11 @@ export function HttpServicesTable({
               >
                 {service.title ?? "—"}
               </TableCell>
-              <TableCell>
+              <TableCell className="hidden md:table-cell">
                 <TagList values={service.tech} limit={3} />
               </TableCell>
               <TableCell
-                className="max-w-64 truncate font-mono text-xs text-muted-foreground"
+                className="hidden max-w-64 truncate font-mono text-xs text-muted-foreground lg:table-cell"
                 title={service.final_url ?? undefined}
               >
                 {service.final_url ? (
@@ -217,7 +221,7 @@ export function HttpServicesTable({
                   "—"
                 )}
               </TableCell>
-              <TableCell className="whitespace-nowrap text-muted-foreground">
+              <TableCell className="hidden whitespace-nowrap text-muted-foreground xl:table-cell">
                 {formatDate(service.last_checked_at)}
               </TableCell>
               <TableCell className="text-right">
@@ -228,7 +232,7 @@ export function HttpServicesTable({
                   title={`Show ${service.hostname} in subdomains`}
                 >
                   <SearchIcon />
-                  Find
+                  <span className="hidden sm:inline">Find</span>
                 </Button>
               </TableCell>
             </TableRow>

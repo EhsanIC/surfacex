@@ -34,7 +34,6 @@ curl -fsSL https://bun.com/install | bash
 ~/.bun/bin/bun install -g --trust @opencode/cli
 winget install -e --id Python.Python.3.13
 
-hy about the design of queue page i add a new design file i want something like that , don't chage the color or compoent of our project , build something like the design i give , insted chagne tabs for differetn stage i just  selete the items and then add them  to job base of the button 
 
 
 ~/.bun/bin/bun install -g --trust @opencode/cli
@@ -45,6 +44,7 @@ another.net: No recently DNS-resolved hosts in scope; run DNS first. This HTTP j
 
 powershell -c "irm bun.sh/install.ps1|iex"
 C:\Users\NvDAdmin\.bun\bin\bun.exe install -g --trust @opencode/cli
+gh auth login
 C:\Users\NvDAdmin\.bun\bin\opencode
 
 ok the next thing i want is the change the side bar , i want to chagne the Workspace to programs and add another of this and add the queue and jobs onther that 
@@ -71,3 +71,23 @@ INFO:     127.0.0.1:52261 - "GET /data/counts?search=acme.example HTTP/1.1" 200 
 2026-12-13 11:41:52,149 INFO surfacex.timing: GET /data 200 1699.3 ms
 INFO:     127.0.0.1:52260 - "GET /data?limit=50&offset=0&view=live&search=acme.example HTTP/1.1" 200 OK
 
+
+
+read the md files in the road and tell what is next step ?
+
+update the doc and make the plan for the next step , and also commit and push last changes . ask question if needed !
+
+what you did for this part ? "Cheap extras only: TLS certificate info, screenshots, optional banner grab"
+
+ok what the plan and tool for that ? 
+
+just the tls is good for now forget the screen shot and Banner for now , make the plan for it "Search and filters across all data (tech, port, title, finding)"
+
+
+
+for searching base of the port and etc we need a better UI to show the user it can do that stuff 
+the new change button should be looking different for three other button next to it 
+
+i want to add this app as a portfoliio project so recurter can come and see it and intract with it , for that remove the auth on panel , add a empty page for the landing(for now empty) , reset the database again and add add a lot of fake data for muchup(some part of this muckup data going to be on the landing page(maybe)) fake should be with real names like "ford bug bounty program" , "tesla company" , "sound cloud" "netflix" "proton vpn" and etc(anything make like it a real work)(related domains) , and i not going to run the worker ever so don't wory about it .  
+
+hy remove the auth system to panel , and make the showing data more response in every page specall the list 

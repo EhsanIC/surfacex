@@ -215,8 +215,3 @@ export type DataService = HttpService & {
 }
 
 export type HttpSort = "hostname" | "status" | "title" | "tech" | "final_url"
-
-export type Me = {
-  ok: boolean
-  username: string
-}

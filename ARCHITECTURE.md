@@ -148,7 +148,7 @@ after the MVP and the core later stages work.
 - `POST /worker/jobs/{id}/results` receives results for the one stage that ran (`subdomains` or `dns`) plus raw output, then marks the job `done`. It never queues a follow-up job.
 - `GET /worker/jobs/{id}/hostnames` returns the stored hostnames for a running DNS job's domain.
 - Worker authentication uses a long random token sent in a header. Keep it separate from user logins so it can be revoked on its own.
-- Dashboard authentication uses `POST /auth/login`, `GET /auth/me`, and `POST /auth/logout` with a signed HttpOnly session cookie.
+- The dashboard panel is public (no login). Worker routes authenticate with the shared `x-worker-token` secret.
 - Dashboard data uses `GET/POST /programs`, `GET/POST /jobs`, `GET /jobs/{id}`, and `GET /programs/{id}/subdomains?new=true`.
 
 ## Worker modules

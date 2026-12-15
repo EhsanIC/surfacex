@@ -19,12 +19,7 @@ WORKER_TOKEN = "test-token"
 # services/auth.py expects the raw token in this header.
 AUTH = {"x-worker-token": WORKER_TOKEN}
 
-ADMIN_USERNAME = "admin"
-ADMIN_PASSWORD = "test-password"
-SESSION_SECRET = "test-session-secret"
 CORS_ALLOWED_ORIGINS = "http://localhost:3000"
-DEMO_USERNAME = "demo"
-DEMO_PASSWORD = "test-demo-password"
 
 
 def _env_file_value(path: Path, name: str) -> str | None:
@@ -64,8 +59,8 @@ def _same_database(left: str, right: str) -> bool:
 
 
 @pytest.fixture(autouse=True)
-def _reset_login_limiter():
-    """Keep the in-memory login limiter from leaking between tests."""
+def _reset_export_limiter():
+    """Keep the in-memory export limiter from leaking between tests."""
     from services import rate_limit
 
     rate_limit.reset()
@@ -95,21 +90,10 @@ def test_database_url() -> str:
 
 
 def _configure_env(test_database_url: str) -> None:
-    """Pin every setting before ``main`` is imported (auth reads them once)."""
+    """Pin every setting before ``main`` is imported (settings read once)."""
     os.environ["DATABASE_URL"] = test_database_url
     os.environ["WORKER_TOKEN"] = WORKER_TOKEN
-    os.environ["ADMIN_USERNAME"] = ADMIN_USERNAME
-    os.environ["ADMIN_PASSWORD"] = ADMIN_PASSWORD
-    os.environ["SESSION_SECRET"] = SESSION_SECRET
     os.environ["CORS_ALLOWED_ORIGINS"] = CORS_ALLOWED_ORIGINS
-    # Keep a demo account from a local api/.env out of the test run. Tests that
-    # exercise it opt in by monkeypatching services.auth.DEMO_MODE.
-    os.environ["DEMO_MODE"] = "false"
-    # Same for the public portfolio-demo bypass: a local api/.env used to run
-    # the demo deployment must not turn the whole test suite anonymous.
-    os.environ["PUBLIC_DEMO_MODE"] = "false"
-    os.environ["DEMO_USERNAME"] = DEMO_USERNAME
-    os.environ["DEMO_PASSWORD"] = DEMO_PASSWORD
 
 
 @pytest.fixture(scope="session")
@@ -141,7 +125,7 @@ def client(migrated_database: str):
 
 @pytest.fixture(scope="session")
 def anon_client(migrated_database: str):
-    """A separate client with no session cookie, for auth checks."""
+    """A separate public client without any auth state."""
     _configure_env(migrated_database)
 
     from fastapi.testclient import TestClient
@@ -154,12 +138,7 @@ def anon_client(migrated_database: str):
 
 @pytest.fixture()
 def admin(client):
-    """The shared client, logged in as the single admin."""
-    response = client.post(
-        "/auth/login",
-        json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD},
-    )
-    assert response.status_code == 200, response.text
+    """The shared dashboard client (the panel is public)."""
     return client
 
 

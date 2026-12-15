@@ -79,14 +79,6 @@ export async function apiFetch<T>(
       throw new ApiError(0, UNREACHABLE_MESSAGE)
     }
 
-    if (
-      response.status === 401 &&
-      path !== "/auth/login" &&
-      typeof window !== "undefined"
-    ) {
-      window.dispatchEvent(new Event("surfacex:unauthorized"))
-    }
-
     const detail =
       data && typeof data === "object" && "detail" in data
         ? (data as { detail?: ErrorDetail }).detail
@@ -121,9 +113,6 @@ export async function apiFetchBlob(path: string): Promise<Blob> {
       } catch {
         data = null
       }
-    }
-    if (response.status === 401 && typeof window !== "undefined") {
-      window.dispatchEvent(new Event("surfacex:unauthorized"))
     }
     const detail =
       data && typeof data === "object" && "detail" in data

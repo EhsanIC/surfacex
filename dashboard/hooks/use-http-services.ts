@@ -1,9 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useMemo } from "react"
 
-import { errorMessage } from "@/lib/api"
-import { cachedApiFetch } from "@/lib/query-cache"
+import { useApiQuery } from "@/hooks/use-api-query"
 import type { HttpService, HttpSort } from "@/lib/types"
 
 type UseHttpServicesOptions = {
@@ -35,94 +34,49 @@ export function useHttpServices({
   offset = 0,
   refreshInterval,
 }: UseHttpServicesOptions) {
-  const [services, setServices] = useState<HttpService[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
-  const load = useCallback(
-    async (silent = false, force = false) => {
-      if (!silent) {
-        setLoading(true)
-      }
-      setError(null)
-
-      const params = new URLSearchParams({
-        sort,
-        order,
-        limit: String(limit),
-        offset: String(offset),
-      })
-      if (port !== null) {
-        params.set("port", String(port))
-      }
-      if (statusCode !== null) {
-        params.set("status_code", String(statusCode))
-      }
-      if (tech.trim()) {
-        params.set("tech", tech.trim())
-      }
-      if (stale !== null) {
-        params.set("stale", String(stale))
-      }
-      if (wildcard !== null) {
-        params.set("wildcard", String(wildcard))
-      }
-      if (search.trim()) {
-        params.set("search", search.trim())
-      }
-
-      try {
-        const data = await cachedApiFetch<HttpService[]>(
-          `/programs/${programId}/http?${params.toString()}`,
-          { force }
-        )
-        setServices(data)
-      } catch (cause) {
-        setError(errorMessage(cause))
-      } finally {
-        if (!silent) {
-          setLoading(false)
-        }
-      }
-    },
-    [
-      limit,
-      offset,
-      order,
-      port,
-      programId,
-      search,
+  const path = useMemo(() => {
+    const params = new URLSearchParams({
       sort,
-      stale,
-      statusCode,
-      tech,
-      wildcard,
-    ]
-  )
-
-  useEffect(() => {
-    void load()
-  }, [load])
-
-  useEffect(() => {
-    if (!refreshInterval) {
-      return
+      order,
+      limit: String(limit),
+      offset: String(offset),
+    })
+    if (port !== null) {
+      params.set("port", String(port))
     }
+    if (statusCode !== null) {
+      params.set("status_code", String(statusCode))
+    }
+    if (tech.trim()) {
+      params.set("tech", tech.trim())
+    }
+    if (stale !== null) {
+      params.set("stale", String(stale))
+    }
+    if (wildcard !== null) {
+      params.set("wildcard", String(wildcard))
+    }
+    if (search.trim()) {
+      params.set("search", search.trim())
+    }
+    return `/programs/${programId}/http?${params.toString()}`
+  }, [
+    limit,
+    offset,
+    order,
+    port,
+    programId,
+    search,
+    sort,
+    stale,
+    statusCode,
+    tech,
+    wildcard,
+  ])
 
-    const timer = window.setInterval(() => {
-      if (document.hidden) {
-        return
-      }
-      void load(true, true)
-    }, refreshInterval)
+  const { data, loading, error, reload } = useApiQuery<HttpService[]>(path, {
+    refreshInterval,
+  })
 
-    return () => window.clearInterval(timer)
-  }, [load, refreshInterval])
-
-  const reload = useCallback(
-    (silent = false) => load(silent, true),
-    [load]
-  )
-
-  return { services, loading, error, reload }
+  return { services: data ?? [], loading, error, reload }
 }

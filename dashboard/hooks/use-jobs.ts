@@ -1,9 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useEffect, useMemo } from "react"
 
-import { errorMessage } from "@/lib/api"
-import { cachedApiFetch } from "@/lib/query-cache"
+import { useApiQuery } from "@/hooks/use-api-query"
 import type { Job } from "@/lib/types"
 
 type UseJobsOptions = {
@@ -12,42 +11,16 @@ type UseJobsOptions = {
 }
 
 export function useJobs({ programId, limit = 50 }: UseJobsOptions = {}) {
-  const [jobs, setJobs] = useState<Job[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const path = useMemo(() => {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (programId !== undefined) {
+      params.set("program_id", String(programId))
+    }
+    return `/jobs?${params.toString()}`
+  }, [limit, programId])
 
-  const load = useCallback(
-    async (silent = false, force = false) => {
-      if (!silent) {
-        setLoading(true)
-      }
-      setError(null)
-
-      const params = new URLSearchParams({ limit: String(limit) })
-      if (programId !== undefined) {
-        params.set("program_id", String(programId))
-      }
-
-      try {
-        const data = await cachedApiFetch<Job[]>(
-          `/jobs?${params.toString()}`,
-          { force }
-        )
-        setJobs(data)
-      } catch (cause) {
-        setError(errorMessage(cause))
-      } finally {
-        if (!silent) {
-          setLoading(false)
-        }
-      }
-    },
-    [limit, programId]
-  )
-
-  useEffect(() => {
-    void load()
-  }, [load])
+  const { data, loading, error, reload } = useApiQuery<Job[]>(path)
+  const jobs = useMemo(() => data ?? [], [data])
 
   const hasActiveJobs = jobs.some(
     (job) => job.status === "pending" || job.status === "running"
@@ -63,16 +36,11 @@ export function useJobs({ programId, limit = 50 }: UseJobsOptions = {}) {
         return
       }
       // Polling must see new rows, so it bypasses the cache.
-      void load(true, true)
+      void reload(true)
     }, 4000)
 
     return () => window.clearInterval(timer)
-  }, [hasActiveJobs, load])
-
-  const reload = useCallback(
-    (silent = false) => load(silent, true),
-    [load]
-  )
+  }, [hasActiveJobs, reload])
 
   return { jobs, hasActiveJobs, loading, error, reload }
 }

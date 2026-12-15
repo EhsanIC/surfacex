@@ -1,6 +1,5 @@
 """Pydantic request/response models, re-exported per resource module."""
 
-from .auth import LoginIn
 from .dashboard import (
     STAGE_ORDER,
     ChangeAckIn,
@@ -54,7 +53,6 @@ __all__ = [
     "HttpSummaryOut",
     "JobIn",
     "JobOut",
-    "LoginIn",
     "ProgramIn",
     "ProgramOut",
     "ProgramScopeIn",

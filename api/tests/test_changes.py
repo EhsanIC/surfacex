@@ -503,13 +503,9 @@ def test_changes_retention_drops_old_events(admin, db) -> None:
     assert [i["id"] for i in body["items"]] == [fresh]
 
 
-def test_changes_endpoints_require_admin(anon_client, auth, db) -> None:
+def test_changes_endpoints_are_public_for_the_dashboard(anon_client, db) -> None:
     program_id = make_program(db)
-    assert anon_client.get(f"/programs/{program_id}/changes").status_code == 401
-    # The worker token does not satisfy the admin router either.
-    assert anon_client.get(
-        f"/programs/{program_id}/changes", headers=auth
-    ).status_code == 401
+    assert anon_client.get(f"/programs/{program_id}/changes").status_code == 200
 
 
 def test_data_new_filter_and_unacked_flag(admin, db) -> None:

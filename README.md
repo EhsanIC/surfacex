@@ -234,10 +234,6 @@ collected.
 | `HTTP_DNS_RECENCY_DAYS` | API | Only hostnames resolved within this many days are eligible for HTTP (default 30) |
 | `PORTS_RECENCY_DAYS` | API | IPs port-scanned within this many days at the current profile are skipped (default 14) |
 | `EXPORT_MAX_ROWS` | API | Max rows in one CSV export; larger result sets must narrow filters (default 50000) |
-| `ADMIN_USERNAME` | API | Single dashboard admin username |
-| `ADMIN_PASSWORD` | API | Single dashboard admin password |
-| `SESSION_SECRET` | API | Signs the dashboard login cookie |
-| `SESSION_COOKIE_SECURE` | API | Set to `true` on HTTPS; the cookie is HttpOnly + SameSite=Lax |
 | `CORS_ALLOWED_ORIGINS` | API | Comma-separated exact browser origins (scheme + host + port) allowed by CORS; deny-by-default when unset, wildcards/malformed entries fail startup (see DEPLOY.md) |
 | `API_URL` | Worker, Dashboard | Base URL of the API; worker requires HTTPS unless it points at localhost |
 | `ENABLED_SOURCES` | Worker | Comma-separated source names in run order (default `crtsh`) |

@@ -7,7 +7,6 @@ from urllib.parse import urlparse
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from starlette.middleware.sessions import SessionMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from db import close_pool, open_pool
@@ -15,7 +14,7 @@ from db.settings import setting
 from middleware.body_limit import BodyLimitMiddleware
 from middleware.security_headers import SecurityHeadersMiddleware
 from middleware.timing import TimingMiddleware
-from routers import auth, dashboard, worker
+from routers import dashboard, worker
 
 logging.basicConfig(
     level=logging.INFO,
@@ -88,15 +87,12 @@ def _parse_cors_allowed_origins(raw: str) -> list[str]:
     return origins
 
 
-def _cors_allow_methods(demo_mode: bool) -> list[str]:
+def _cors_allow_methods() -> list[str]:
     """Methods allowed for cross-origin browser calls.
 
     The dashboard's browser client (``lib/api.ts``) uses GET/POST/PUT/
-    DELETE. While the DEMO_MODE demo login is on, cross-origin calls are
-    read-only: GET/HEAD/OPTIONS only, so preflights refuse writes.
+    DELETE.
     """
-    if demo_mode:
-        return ["GET", "HEAD", "OPTIONS"]
     return ["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"]
 
 
@@ -110,9 +106,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         close_pool()
 
 
-# Interactive docs expose the full API schema unauthenticated, so they are
-# opt-in for local development only (API_DOCS_ENABLED=true). Production
-# deployments leave them off (see DEPLOY.md).
+# Interactive docs expose the full API schema, so they are opt-in for local
+# development only (API_DOCS_ENABLED=true). Production deployments leave them
+# off (see DEPLOY.md).
 _docs_enabled = _bool_setting("API_DOCS_ENABLED")
 app = FastAPI(
     title="SurfaceX API",
@@ -123,47 +119,35 @@ app = FastAPI(
     openapi_url="/openapi.json" if _docs_enabled else None,
 )
 
-_secure_cookie = _bool_setting("SESSION_COOKIE_SECURE")
-app.add_middleware(
-    SessionMiddleware,
-    secret_key=setting("SESSION_SECRET", required=True),
-    # 7 days: long enough for a working week of dashboard sessions, short
-    # enough that a leaked cookie (signed only by SESSION_SECRET) ages out.
-    max_age=7 * 24 * 60 * 60,
-    same_site="lax",
-    https_only=_secure_cookie,
-)
-
 # CORS is deny-by-default exact-origin matching (see
 # _parse_cors_allowed_origins). Credentials stay off: the dashboard browser
-# only ever calls the same-origin /api/backend rewrite (the session cookie
-# is first-party through Vercel), never the API cross-origin with cookies,
-# so Access-Control-Allow-Credentials is neither needed nor emitted.
+# only ever calls the same-origin /api/backend rewrite, never the API
+# cross-origin with cookies, so Access-Control-Allow-Credentials is neither
+# needed nor emitted.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_parse_cors_allowed_origins(setting("CORS_ALLOWED_ORIGINS")),
     allow_credentials=False,
-    allow_methods=_cors_allow_methods(_bool_setting("DEMO_MODE")),
+    allow_methods=_cors_allow_methods(),
     allow_headers=["Content-Type"],
     max_age=600,
 )
 
 # Middleware added later wraps earlier ones, so execution order is:
 # ProxyHeaders (outermost, when enabled) -> Timing -> SecurityHeaders ->
-# BodyLimit -> CORS -> Session -> router.
+# BodyLimit -> CORS -> router.
 app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(TimingMiddleware)
 
 # Only behind a trusted reverse proxy (Render): rewrites scheme/host/client
 # from X-Forwarded-* headers. Never enable when the API is directly exposed,
-# or any client could spoof its address (login rate limiting keys on it).
+# or any client could spoof its address (export rate limiting keys on it).
 if _bool_setting("TRUST_PROXY_HEADERS"):
     app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
 
-# Worker and dashboard routers (default-deny at the router level).
+# Worker router requires the shared worker token; the dashboard panel is public.
 app.include_router(worker.router)
-app.include_router(auth.router)
 app.include_router(dashboard.router)
 
 

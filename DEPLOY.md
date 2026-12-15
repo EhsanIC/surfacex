@@ -18,20 +18,15 @@ The browser never sees the worker token or the database URL. The worker
 never sees database credentials. The API is the only thing that talks to
 Neon, and only the API enforces scope.
 
-## Portfolio demo mode
+## Public panel
 
-For a public, recruiter-facing deployment with **sample data only**, set:
-
-- Render API: `PUBLIC_DEMO_MODE=true`
-- Vercel dashboard (Production): `NEXT_PUBLIC_PUBLIC_DEMO_MODE=true` —
-  this is a build-time flag, so set it **before** deploying/redeploying.
-
-The result: `/` serves an (intentionally near-empty) landing page, and the
-whole panel — Programs, Data, Queue, Jobs — is clickable with no login.
-Worker-token auth is **not** weakened: worker endpoints still require
-`WORKER_TOKEN`, and no worker needs to run for the demo. Anyone can create
-programs/jobs through the public panel, so only ever enable this on a
-database that contains the fake seed data and nothing real.
+The dashboard panel has **no login**: `/` serves an (intentionally near-empty)
+landing page, and the whole panel — Programs, Data, Queue, Jobs — is clickable
+directly. No feature flag is needed. Worker-token auth is **not** weakened:
+worker endpoints still require `WORKER_TOKEN`, and no worker needs to run for
+the demo. Anyone can create programs/jobs through the public panel, so only
+point the dashboard at a database that contains the fake seed data and nothing
+real.
 
 Seed the sample data (6 programs — Ford, Tesla, SoundCloud, Netflix,
 Proton VPN, Spotify — with hosts, services, TLS, ports, jobs and change
@@ -47,8 +42,7 @@ cd api
 .\.venv\Scripts\python.exe db\seed_mock.py
 ```
 
-To go private again: set both flags to `false`, redeploy/rebuild, and the
-login gate returns. No code change involved.
+The panel is public by design; do not deploy it against real scan data.
 
 ## CORS (`CORS_ALLOWED_ORIGINS`)
 
@@ -64,13 +58,11 @@ comma-separated list of **exact** origins — scheme + host + port, e.g.
 - `*`, wildcard hosts (`*.vercel.app`), regex-shaped values, missing
   scheme, paths, query strings/fragments, userinfo and bad ports are
   **startup errors** with a clear message — fix the env value and redeploy.
-- Allowed: methods `GET, POST, PUT, DELETE, HEAD, OPTIONS` (only
-  `GET, HEAD, OPTIONS` while `DEMO_MODE` is on), header `Content-Type`
-  (plus the CORS-safelisted headers browsers always may send),
-  `Access-Control-Max-Age: 600`. Credentials are **off**: the dashboard
-  browser only calls the same-origin `/api/backend` rewrite, so the
-  session cookie travels first-party through Vercel and never
-  cross-origin to the API.
+- Allowed: methods `GET, POST, PUT, DELETE, HEAD, OPTIONS`, header
+  `Content-Type` (plus the CORS-safelisted headers browsers always may
+  send), `Access-Control-Max-Age: 600`. Credentials are **off**: the
+  dashboard browser only calls the same-origin `/api/backend` rewrite and
+  needs no cookies.
 - Vercel **preview URLs are not covered** unless you add each preview
   origin explicitly. Preview deployments should normally point at a
   non-production placeholder API anyway (see Vercel section below).
@@ -146,10 +138,6 @@ never share, never put in dashboard/browser env.
 | --- | --- | --- | --- |
 | `DATABASE_URL` | — (required) | **Yes** | **Pooled** Neon string: `-pooler` host, `sslmode=require`. Least-privilege role string preferred (see Neon below). |
 | `WORKER_TOKEN` | — (required) | **Yes** | Long random (`openssl rand -hex 32`). Same value in the worker's `.env`. Reads at API startup. |
-| `SESSION_SECRET` | — (required) | **Yes** | Signs the dashboard session cookie. Rotating logs everyone out. |
-| `ADMIN_USERNAME` | — | No | Single dashboard login. |
-| `ADMIN_PASSWORD` | — | **Yes** | Single dashboard password. Change from any default before deploy. |
-| `SESSION_COOKIE_SECURE` | `false` | No | **`true` in production** (HTTPS). |
 | `CORS_ALLOWED_ORIGINS` | empty = deny all cross-origin | No | Comma-separated exact origins (scheme + host + port), e.g. `http://localhost:3000,https://surfacex.vercel.app`. Trailing slash is stripped; `*`, wildcards and malformed entries fail startup. See “CORS” below. |
 | `TRUST_PROXY_HEADERS` | `false` | No | `true` on Render only (scheme/client IP from proxy headers). Never on a directly exposed API. |
 | `API_DOCS_ENABLED` | `false` | No | `true` locally only; exposes `/docs` + `/openapi.json`. |
@@ -162,9 +150,6 @@ never share, never put in dashboard/browser env.
 | `CHANGE_EVENT_RETENTION_DAYS` | `90` | No | Change events older than this are deleted opportunistically. |
 | `EXPORT_MAX_ROWS` | `50000` | No | CSV export hard row cap (checked before streaming). |
 | `DB_POOL_MIN_SIZE` / `DB_POOL_MAX_SIZE` / `DB_POOL_TIMEOUT_SECONDS` | `1` / `10` / `30` | No | Pool tuning; leave defaults on Render free. |
-| `PUBLIC_DEMO_MODE` | `false` | No | `true` only for the sample-data portfolio deployment (see above). |
-| `DEMO_MODE` | `false` | No | **Keep `false` in production.** `true` enables a second demo login. |
-| `DEMO_USERNAME` / `DEMO_PASSWORD` | empty | **Yes** if used | Only relevant locally with `DEMO_MODE=true`. |
 
 Render plan caveat: on the free plan the service sleeps when idle. The
 first request after sleep is slow (cold start). The health check is
@@ -180,7 +165,6 @@ Project root directory: `dashboard/`. Settings → Environment Variables:
 | --- | --- | --- | --- |
 | `API_URL` | Yes (production) | No | Server-side only (read by `next.config.ts` rewrites). `https://<your-service>.onrender.com`. Never rename to `NEXT_PUBLIC_*`; the browser only calls `/api/backend/*` on the Vercel origin. |
 | `NODE_ENV` | auto | No | Set by Vercel; enables the dev-only CSP allowances locally, never in production. |
-| `NEXT_PUBLIC_PUBLIC_DEMO_MODE` | `false` | No | `true` for the portfolio demo (build-time; redeploy after setting). Pairs with `PUBLIC_DEMO_MODE=true` on the API. Carries no secret. |
 
 Preview deployments: do **not** point previews at the production API.
 Either enable Vercel Deployment Protection for Preview deployments
@@ -272,17 +256,16 @@ v2.17.0 in `worker/WORKER.md`.
    Migrations are tracked in `schema_migrations`, additive and idempotent;
    they never run automatically on requests or deploys.
 3. **Render**: import the repo, or apply `render.yaml`. Set the manual
-   env vars: pooled `DATABASE_URL`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`,
-   and `CORS_ALLOWED_ORIGINS` (your Vercel production domain once known).
-   `WORKER_TOKEN` / `SESSION_SECRET` are generated by the blueprint —
-   copy the token into the worker's `.env` afterwards. Confirm the health
-   check path is `/health` and the service responds there.
+   env vars: pooled `DATABASE_URL` and `CORS_ALLOWED_ORIGINS` (your Vercel
+   production domain once known). `WORKER_TOKEN` is generated by the
+   blueprint — copy the token into the worker's `.env` afterwards. Confirm
+   the health check path is `/health` and the service responds there.
 4. **Vercel**: import the repo with root directory `dashboard/`, set
    production `API_URL=https://<render-service>.onrender.com`, deploy.
    Set preview `API_URL` (if any) to a non-production placeholder and/or
    enable Deployment Protection for previews.
-5. **Login**: open the Vercel URL — you should be redirected to `/login`.
-   Log in with the Render `ADMIN_*` credentials. No data loads before login.
+5. **Open the panel**: open the Vercel URL — the dashboard is public with
+   no login and loads data right away.
 6. **Worker**: on your PC, create `worker/.venv`, install
    `requirements.txt` + `requirements-dev.txt`, install/pin the external
    tools, copy `worker/.env.example` to `worker/.env` with the Render
@@ -314,16 +297,9 @@ v2.17.0 in `worker/WORKER.md`.
   (`WORKER_TOKEN`) and in `worker/.env`, restart/redeploy the API (it
   reads env at startup), restart the worker. Old value stops working
   immediately; jobs are unaffected (lease ids are per-claim).
-- **Admin password**: change `ADMIN_PASSWORD` in Render and redeploy/
-  restart. Existing sessions stay valid (they are signed with
-  `SESSION_SECRET`, not the password) until they expire or you rotate
-  the session secret too.
-- **Session secret**: change `SESSION_SECRET` in Render and redeploy.
-  All dashboard sessions are invalidated at once.
 - **Database password / API role**: reset in the Neon console (or rotate
   the `surfacex_api` role password), update Render's pooled
   `DATABASE_URL`, and use the direct owner string only for migrations.
-- **Demo password**: only exists locally; keep `DEMO_MODE=false` online.
 
 ## Rollback and restore
 
@@ -347,9 +323,8 @@ v2.17.0 in `worker/WORKER.md`.
   mean `API_URL` on Vercel points at the wrong service.
 - **401 from worker endpoints**: `WORKER_TOKEN` differs between Render
   and `worker/.env` (or the API was not restarted after rotation).
-- **401 on every dashboard page**: not logged in, session expired (7-day
-  cap), or `SESSION_COOKIE_SECURE=true` while the dashboard is served
-  over plain HTTP. Check the login itself works (`POST /auth/login`).
+- **Dashboard API errors**: the panel is public (no login); check `API_URL`
+  on Vercel and the Render API logs/health instead.
 - **Neon looks suspended / first query slow**: expected after idle; the
   API pool validates and retries checkout. Persistent failures mean the
   pooled `DATABASE_URL` or role password is wrong.
@@ -369,10 +344,9 @@ v2.17.0 in `worker/WORKER.md`.
 
 Render dashboard:
 
-- [ ] Set pooled `DATABASE_URL` (least-privilege role), `ADMIN_*`,
-      `CORS_ALLOWED_ORIGINS`; confirm `SESSION_COOKIE_SECURE=true`,
-      `DEMO_MODE=false`; copy the generated `WORKER_TOKEN` into the
-      worker's `.env` (or set all three secrets yourself).
+- [ ] Set pooled `DATABASE_URL` (least-privilege role),
+      `CORS_ALLOWED_ORIGINS`; copy the generated `WORKER_TOKEN` into the
+      worker's `.env` (or set it yourself).
 - [ ] Confirm the plan and sleep behaviour you accept; check logs once
       after deploy for pool/database readiness lines.
 

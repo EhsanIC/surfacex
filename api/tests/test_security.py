@@ -13,42 +13,13 @@ from services import rate_limit
 # --- credential matrix ------------------------------------------------------
 
 
-def test_dashboard_routes_reject_missing_and_worker_credentials(anon_client, auth, db) -> None:
-    # anon_client has no session cookie (the shared client may be logged in
-    # by an earlier test in the suite).
-    assert anon_client.get("/programs").status_code == 401
-    # The worker token is not a dashboard session, and vice versa.
-    assert anon_client.get("/programs", headers=auth).status_code == 401
+def test_dashboard_routes_are_public(anon_client, db) -> None:
+    assert anon_client.get("/programs").status_code == 200
 
 
-def test_dashboard_routes_accept_admin_session(admin, db) -> None:
-    response = admin.get("/programs")
-    assert response.status_code == 200
-
-
-def test_worker_routes_reject_missing_and_admin_credentials(admin, auth, db) -> None:
-    # The admin fixture leaves a session cookie on the shared client; a
-    # session alone must never satisfy the worker-token check.
+def test_worker_routes_reject_missing_credentials(admin, auth, db) -> None:
     assert admin.get("/worker/jobs/next").status_code == 401
     assert admin.get("/worker/jobs/next", headers=auth).status_code == 204
-
-
-def test_public_demo_mode_opens_dashboard_but_not_worker_routes(
-    anon_client, auth, db, monkeypatch
-) -> None:
-    """Portfolio mode: no login needed for the panel; worker auth stays on."""
-    from services import auth as auth_service
-
-    monkeypatch.setattr(auth_service, "PUBLIC_DEMO_MODE", True)
-
-    assert anon_client.get("/programs").status_code == 200
-    me = anon_client.get("/auth/me")
-    assert me.status_code == 200
-    assert me.json()["username"]
-
-    # The shared-secret boundary is untouched by demo mode.
-    assert anon_client.get("/worker/jobs/next").status_code == 401
-    assert anon_client.get("/worker/jobs/next", headers=auth).status_code == 204
 
 
 def test_health_is_public_and_leaks_nothing(client) -> None:
@@ -188,11 +159,10 @@ def test_cors_origins_rejects_wildcards_and_malformed_entries() -> None:
         assert reason in message
 
 
-def test_cors_demo_mode_methods_are_read_only() -> None:
+def test_cors_methods_match_browser_client() -> None:
     import main
 
-    assert main._cors_allow_methods(True) == ["GET", "HEAD", "OPTIONS"]
-    assert set(main._cors_allow_methods(False)) == {
+    assert set(main._cors_allow_methods()) == {
         "GET",
         "POST",
         "PUT",
@@ -205,11 +175,11 @@ def test_cors_demo_mode_methods_are_read_only() -> None:
 # --- body limit and export rate limit ---------------------------------------
 
 
-def test_request_body_limit_rejects_oversized_payload(client, monkeypatch) -> None:
+def test_request_body_limit_rejects_oversized_payload(client, db, monkeypatch) -> None:
     monkeypatch.setattr(body_limit, "MAX_REQUEST_BODY_BYTES", 64)
 
     response = client.post(
-        "/auth/login", json={"username": "x" * 200, "password": "y"}
+        "/programs", json={"name": "x" * 200, "scope": ["example.com"]}
     )
 
     assert response.status_code == 413
@@ -299,13 +269,7 @@ def test_worker_ingest_rejects_oversized_payloads(client, auth, db) -> None:
     assert too_many.status_code == 422
 
 
-def test_login_and_program_payloads_are_length_capped(admin, anon_client) -> None:
-    assert (
-        anon_client.post(
-            "/auth/login", json={"username": "admin", "password": "x" * 1001}
-        ).status_code
-        == 422
-    )
+def test_program_payloads_are_length_capped(admin) -> None:
     response = admin.post(
         "/programs",
         json={"name": "big", "scope": [f"d{i}.example.com" for i in range(101)]},

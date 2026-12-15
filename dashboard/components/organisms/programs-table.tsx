@@ -21,7 +21,7 @@ type ProgramsTableProps = {
 }
 
 export function ProgramsTable({ programs, loading }: ProgramsTableProps) {
-  if (loading) {
+  if (loading && programs.length === 0) {
     return (
       <div className="space-y-2">
         <Skeleton className="h-8 w-full" />
@@ -41,14 +41,14 @@ export function ProgramsTable({ programs, loading }: ProgramsTableProps) {
   }
 
   return (
-    <Table>
+    <Table aria-busy={loading} className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
       <TableHeader>
         <TableRow>
           <TableHead>Program</TableHead>
-          <TableHead>Scope</TableHead>
-          <TableHead>Stages</TableHead>
+          <TableHead className="hidden md:table-cell">Scope</TableHead>
+          <TableHead className="hidden lg:table-cell">Stages</TableHead>
           <TableHead>Hosts</TableHead>
-          <TableHead>Created</TableHead>
+          <TableHead className="hidden sm:table-cell">Created</TableHead>
           <TableHead className="text-right">Results</TableHead>
         </TableRow>
       </TableHeader>
@@ -62,14 +62,18 @@ export function ProgramsTable({ programs, loading }: ProgramsTableProps) {
               >
                 {program.name}
               </Link>
+              <div className="text-xs text-muted-foreground md:hidden">
+                {program.scope.slice(0, 2).join(", ")}
+                {program.scope.length > 2 ? ` +${program.scope.length - 2}` : ""}
+              </div>
               <div className="text-xs text-muted-foreground">
                 #{program.id}
               </div>
             </TableCell>
-            <TableCell>
+            <TableCell className="hidden md:table-cell">
               <TagList values={program.scope} limit={3} />
             </TableCell>
-            <TableCell>
+            <TableCell className="hidden lg:table-cell">
               <TagList values={program.enabled_stages} limit={2} />
             </TableCell>
             <TableCell>
@@ -80,7 +84,7 @@ export function ProgramsTable({ programs, loading }: ProgramsTableProps) {
                 {program.live_count ?? 0} live
               </div>
             </TableCell>
-            <TableCell className="whitespace-nowrap text-muted-foreground">
+            <TableCell className="hidden whitespace-nowrap text-muted-foreground sm:table-cell">
               {formatDate(program.created_at)}
             </TableCell>
             <TableCell className="text-right">

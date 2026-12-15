@@ -171,8 +171,15 @@ def test_replace_scope_unknown_program(admin, db) -> None:
     assert response.json() == {"detail": "program not found"}
 
 
-def test_replace_scope_requires_login(anon_client, db) -> None:
-    response = anon_client.put(
-        "/programs/1/scope", json={"domains": ["example.com"]}
+def test_replace_scope_is_public(anon_client, db) -> None:
+    created = anon_client.post(
+        "/programs", json={"name": "public", "scope": ["example.com"]}
     )
-    assert response.status_code == 401
+    assert created.status_code == 201
+    program_id = created.json()["id"]
+
+    response = anon_client.put(
+        f"/programs/{program_id}/scope", json={"domains": ["example.org"]}
+    )
+    assert response.status_code == 200
+    assert response.json()["scope"] == ["example.org"]

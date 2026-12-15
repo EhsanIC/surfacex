@@ -165,7 +165,7 @@ export function ProgramDetail({ programId }: { programId: number }) {
     })
   }
 
-  if (programsLoading) {
+  if (programsLoading && programs.length === 0) {
     return (
       <div className="space-y-4">
         <Skeleton className="h-16 w-full" />

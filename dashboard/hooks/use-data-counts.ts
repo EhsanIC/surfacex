@@ -1,9 +1,8 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useMemo } from "react"
 
-import { errorMessage } from "@/lib/api"
-import { cachedApiFetch } from "@/lib/query-cache"
+import { useApiQuery } from "@/hooks/use-api-query"
 import type { DataCounts } from "@/lib/types"
 
 type UseDataCountsOptions = {
@@ -21,46 +20,27 @@ export function useDataCounts({
   port = null,
   query = "",
 }: UseDataCountsOptions) {
-  const [counts, setCounts] = useState<DataCounts | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const path = useMemo(() => {
+    const params = new URLSearchParams()
+    if (programId !== null) {
+      params.set("program_id", String(programId))
+    }
+    if (search.trim()) {
+      params.set("search", search.trim())
+    }
+    if (newOnly) {
+      params.set("new", "true")
+    }
+    if (port !== null) {
+      params.set("port", String(port))
+    }
+    if (query.trim()) {
+      params.set("q", query.trim())
+    }
+    return `/data/counts?${params.toString()}`
+  }, [newOnly, port, programId, query, search])
 
-  const load = useCallback(
-    async (force = false) => {
-      const params = new URLSearchParams()
-      if (programId !== null) {
-        params.set("program_id", String(programId))
-      }
-      if (search.trim()) {
-        params.set("search", search.trim())
-      }
-      if (newOnly) {
-        params.set("new", "true")
-      }
-      if (port !== null) {
-        params.set("port", String(port))
-      }
-      if (query.trim()) {
-        params.set("q", query.trim())
-      }
-      try {
-        const data = await cachedApiFetch<DataCounts>(
-          `/data/counts?${params.toString()}`,
-          { force }
-        )
-        setCounts(data)
-        setError(null)
-      } catch (cause) {
-        setError(errorMessage(cause))
-      }
-    },
-    [newOnly, port, programId, query, search]
-  )
+  const { data, error, reload } = useApiQuery<DataCounts>(path)
 
-  useEffect(() => {
-    void load()
-  }, [load])
-
-  const reload = useCallback(() => load(true), [load])
-
-  return { counts, error, reload }
+  return { counts: data, error, reload }
 }

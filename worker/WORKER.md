@@ -755,27 +755,20 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt -r requirem
 
 ## 16. Smoke test
 
-> The login below uses the development credentials `admin` / `admin`.
-> **Dev-only.** Change `ADMIN_PASSWORD` before any deployment.
-
 1. Start the API from `api/`:
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn main:app --reload
 ```
 
-2. Log in and create a program + job:
+2. Create a program + job (the dashboard panel is public; no login):
 
 ```powershell
-curl.exe -c cookies.txt -X POST http://localhost:8000/auth/login `
-  -H "Content-Type: application/json" `
-  -d '{\"username\":\"admin\",\"password\":\"admin\"}'
-
-curl.exe -b cookies.txt -X POST http://localhost:8000/programs `
+curl.exe -X POST http://localhost:8000/programs `
   -H "Content-Type: application/json" `
   -d '{\"name\":\"Demo\",\"scope\":[\"example.com\"]}'
 
-curl.exe -b cookies.txt -X POST http://localhost:8000/jobs `
+curl.exe -X POST http://localhost:8000/jobs `
   -H "Content-Type: application/json" `
   -d '{\"program_id\":1}'
 ```

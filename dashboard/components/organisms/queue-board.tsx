@@ -413,7 +413,7 @@ export function QueueBoard({
     0
   )
 
-  if (loading) {
+  if (loading && programs.length === 0) {
     return (
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-3">

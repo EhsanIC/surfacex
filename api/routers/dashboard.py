@@ -1,8 +1,8 @@
-"""Dashboard endpoints: programs, jobs, and subdomain results.
+"""Public dashboard endpoints: programs, jobs, and scan results.
 
-Every route here requires the admin session: the router carries
-``require_admin`` so a new route cannot forget the check. Worker routes live
-in ``worker.py`` and never share these paths.
+The dashboard panel is intentionally public (portfolio/sample-data demo).
+Worker routes live in ``worker.py``, require the shared worker token, and
+never share these paths.
 """
 
 import csv
@@ -10,7 +10,7 @@ import io
 from datetime import datetime
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from db import connection
@@ -40,11 +40,10 @@ from schemas import (
     SubdomainOut,
 )
 from services import rate_limit
-from services.auth import require_admin
 from services.hostnames import in_scope, normalize_hostname, normalize_scope
 from services.search_query import SearchSyntaxError, parse_search_query
 
-router = APIRouter(tags=["dashboard"], dependencies=[Depends(require_admin)])
+router = APIRouter(tags=["dashboard"])
 
 PROGRAM_COLUMNS = (
     "id, name, scope, enabled_stages, created_at, "

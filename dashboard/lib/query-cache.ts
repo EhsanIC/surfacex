@@ -36,8 +36,10 @@ export function clearQueryCache(pathPrefix?: string): void {
   }
 }
 
-if (typeof window !== "undefined") {
-  window.addEventListener("surfacex:unauthorized", () => clearQueryCache())
+/** Last response for a path, even if its TTL has expired or a refresh is in flight. */
+export function peekCached<T>(path: string): T | undefined {
+  const entry = cache.get(path)
+  return entry && entry.data !== undefined ? (entry.data as T) : undefined
 }
 
 export function cachedApiFetch<T>(
@@ -56,7 +58,10 @@ export function cachedApiFetch<T>(
     }
   }
 
-  const entry: CacheEntry = { expires: now + ttl }
+  const entry: CacheEntry = {
+    data: !force ? existing?.data : undefined,
+    expires: now + ttl,
+  }
   const request = apiFetch<T>(path)
     .then((data) => {
       // A newer request may have replaced this entry while it was in flight.

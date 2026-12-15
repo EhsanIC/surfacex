@@ -1,18 +1,15 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname, useRouter } from "next/navigation"
-import { useCallback, useEffect, useState } from "react"
+import { usePathname } from "next/navigation"
 import {
   DatabaseIcon,
   Globe2Icon,
   ListChecksIcon,
   ListPlusIcon,
-  LogOutIcon,
   ShieldCheckIcon,
 } from "lucide-react"
 
-import { Button } from "@/components/atoms/button"
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -38,14 +35,7 @@ import {
   SidebarRail,
   SidebarTrigger,
 } from "@/components/atoms/sidebar"
-import { Spinner } from "@/components/atoms/spinner"
-import { ApiError, apiFetch, errorMessage } from "@/lib/api"
-import { clearQueryCache } from "@/lib/query-cache"
-import type { Me } from "@/lib/types"
-
-// Build-time portfolio-demo flag (see proxy.ts). Paired with
-// PUBLIC_DEMO_MODE=true on the API, there is no account to sign out of.
-const PUBLIC_DEMO = process.env.NEXT_PUBLIC_PUBLIC_DEMO_MODE === "true"
+import { cachedApiFetch } from "@/lib/query-cache"
 
 const navigationGroups = [
   {
@@ -64,11 +54,20 @@ const navigationGroups = [
   },
 ]
 
-type SessionState =
-  | { status: "loading" }
-  | { status: "authenticated"; username: string }
-  | { status: "redirecting" }
-  | { status: "error"; message: string }
+// Warm the list endpoints when a nav item is hovered/focused so switching
+// pages paints data immediately instead of waiting on a fresh round trip.
+const NAV_PREFETCH: Record<string, string[]> = {
+  "/programs": ["/programs"],
+  "/data": ["/programs", "/data/counts?"],
+  "/queue": ["/programs", "/jobs?limit=100"],
+  "/jobs": ["/jobs?limit=100", "/programs"],
+}
+
+function prefetchNav(href: string) {
+  for (const path of NAV_PREFETCH[href] ?? []) {
+    void cachedApiFetch(path).catch(() => {})
+  }
+}
 
 function pageTitle(pathname: string): string {
   if (pathname.startsWith("/programs/")) {
@@ -91,72 +90,6 @@ function pageTitle(pathname: string): string {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
-  const router = useRouter()
-  const [session, setSession] = useState<SessionState>({ status: "loading" })
-  const [loggingOut, setLoggingOut] = useState(false)
-
-  const checkSession = useCallback(async () => {
-    setSession({ status: "loading" })
-
-    try {
-      const me = await apiFetch<Me>("/auth/me")
-      setSession({ status: "authenticated", username: me.username })
-    } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 401) {
-        setSession({ status: "redirecting" })
-        router.replace("/login")
-        return
-      }
-      setSession({ status: "error", message: errorMessage(cause) })
-    }
-  }, [router])
-
-  useEffect(() => {
-    void checkSession()
-  }, [checkSession])
-
-  useEffect(() => {
-    const handleUnauthorized = () => {
-      router.replace("/login")
-    }
-
-    window.addEventListener("surfacex:unauthorized", handleUnauthorized)
-    return () =>
-      window.removeEventListener("surfacex:unauthorized", handleUnauthorized)
-  }, [router])
-
-  async function handleLogout() {
-    setLoggingOut(true)
-    try {
-      await apiFetch<{ ok: boolean }>("/auth/logout", { method: "POST" })
-    } catch {
-      // Clearing the local view is still the right move if the API is down.
-    } finally {
-      clearQueryCache()
-      router.replace("/login")
-      router.refresh()
-    }
-  }
-
-  if (session.status === "loading" || session.status === "redirecting") {
-    return (
-      <div className="flex min-h-svh items-center justify-center">
-        <Spinner className="size-5 text-muted-foreground" />
-      </div>
-    )
-  }
-
-  if (session.status === "error") {
-    return (
-      <div className="flex min-h-svh flex-col items-center justify-center gap-4 p-6 text-center">
-        <p className="text-sm font-medium">Cannot load the dashboard</p>
-        <p className="max-w-sm text-xs text-muted-foreground">
-          {session.message}
-        </p>
-        <Button onClick={() => void checkSession()}>Try again</Button>
-      </div>
-    )
-  }
 
   return (
     <SidebarProvider>
@@ -195,6 +128,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         <SidebarMenuButton
                           isActive={active}
                           render={<Link href={item.href} />}
+                          onMouseEnter={() => prefetchNav(item.href)}
+                          onFocus={() => prefetchNav(item.href)}
                         >
                           <Icon />
                           <span>{item.label}</span>
@@ -210,26 +145,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <SidebarFooter>
           <SidebarMenu>
             <SidebarMenuItem>
-              {PUBLIC_DEMO ? (
-                <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
-                  <span className="truncate">
-                    Demo mode · sample data, no sign-in
-                  </span>
-                </div>
-              ) : (
-                <>
-                  <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
-                    <span className="truncate">Signed in as {session.username}</span>
-                  </div>
-                  <SidebarMenuButton
-                    onClick={() => void handleLogout()}
-                    disabled={loggingOut}
-                  >
-                    <LogOutIcon />
-                    <span>{loggingOut ? "Signing out…" : "Sign out"}</span>
-                  </SidebarMenuButton>
-                </>
-              )}
+              <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
+                <span className="truncate">
+                  Public panel · sample data
+                </span>
+              </div>
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarFooter>
@@ -258,7 +178,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Breadcrumb>
           </div>
         </header>
-        <div className="flex flex-1 flex-col gap-6 p-4 md:p-6">{children}</div>
+        <div className="flex min-w-0 flex-1 flex-col gap-6 p-3 sm:p-4 md:p-6">
+          {children}
+        </div>
       </SidebarInset>
     </SidebarProvider>
   )

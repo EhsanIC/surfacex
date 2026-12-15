@@ -228,6 +228,7 @@ export default function DataPage() {
     limit: PAGE_SIZE,
     offset,
     refreshInterval: 60000,
+    enabled: mode === "hosts",
   })
   const {
     rows: serviceRows,
@@ -241,6 +242,7 @@ export default function DataPage() {
     limit: PAGE_SIZE,
     offset,
     refreshInterval: 60000,
+    enabled: mode === "services",
   })
   const { counts, reload: reloadCounts } = useDataCounts({
     programId,
@@ -286,8 +288,11 @@ export default function DataPage() {
               variant="outline"
               size="sm"
               onClick={() => {
-                void reload()
-                void reloadServices()
+                if (mode === "hosts") {
+                  void reload()
+                } else {
+                  void reloadServices()
+                }
                 void reloadCounts()
                 void reloadNewCounts()
               }}

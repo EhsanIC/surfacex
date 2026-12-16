@@ -105,3 +105,5 @@ ok , 1. the origan line on box 2 is don't go alway to right (line should get fil
 
 
 you know what , the line moving on cercle is too much just remove it and that it push
+
+remove the Get in touch section and build 

@@ -129,3 +129,98 @@ Scroll behavior: map scroll progress to camera z (600 to 150) and a slow rotatio
 PAGE: sections in this order: hero (Personal project tag, headline "See your whole surface. Touch it as little as possible.", one paragraph, buttons View on GitHub and Watch demo), dashboard (large 16:8 media slot plus two 16:9 slots), why I built it plus a 3-box architecture diagram (Dashboard, API, Worker), safe by design (5 cards) and a 5-step pipeline strip, engineering decisions (3 cards), stack chips, a monospace search-syntax box, roadmap (Shipped, Next), footer.
 
 Rules: container max-width 1200px with 64px side padding, collapsing to a single column below 768px. Cards are bg rgba(10,10,10,.8) with a 1px border. Use real <a> and <button> elements, 44px minimum tap targets, visible focus outlines, and text contrast of at least 4.5:1. Keep copy short; no pricing, testimonials, or fake stats. Replace media slots with next/image placeholders I can swap later.
+
+the related file are in the design folder , the compnent i want to you change are the "Passive recon in one place" and "Built-in safety and search" parts and here is a prompt for it -> 
+I already have a dark-mode landing page (the SurfaceX Portfolio page). 
+
+I want you to add two new premium sections inspired by the Umbra Agency template. These sections should feel high-end, minimal, and modern. Match the existing dark aesthetic of my page (near-black backgrounds, subtle borders, clean typography).
+
+### Section 1: Feature Cards Grid (4 cards)
+
+Create a section with a 2x2 grid of large rounded cards on a pure black / very dark background.
+
+Each card contains:
+- A soft isometric line illustration (thin white/gray strokes on dark background)
+- A bold white title
+- A short muted description underneath
+
+Here are the exact cards:
+
+1. **The centred hero**
+   Illustration: Browser window floating in space with a vertical line and a small rectangle above it (like a centered hero layout).
+   Description: "One sentence, two buttons, dead centre. Forty times out of forty."
+
+2. **Three feature cards**
+   Illustration: Three cubes connected to a central node with thin lines (like a hierarchy diagram).
+   Description: "Thin outlined icons, equal widths, and not one decision about hierarchy."
+
+3. **The colour wash**
+   Illustration: A browser window with a soft glowing violet/purple haze near the top and a small light source.
+   Description: "A violet haze near the top, doing no work at all."
+
+4. **Forty sites, one layout**
+   Illustration: Multiple overlapping browser windows stacked in perspective (like a fan of pages).
+   Description: "Ten studios, ten price points, and a client who cannot tell them apart until the invoice arrives."
+
+Design requirements:
+- Cards should have subtle border (1px solid #222 or similar)
+- Soft rounded corners (16–24px)
+- Equal height cards
+- Generous padding
+- Very subtle hover effect (slight lift + border brightness)
+- The illustrations should feel clean, technical, and isometric (not cartoonish)
+
+### Section 2: "One system. Everywhere you work." Diagram
+
+Create a full-width dark section with a central glowing circular logo (a metallic/silver "U" or abstract mark).
+
+Around the center, place 6 floating cards connected with thin glowing lines (like a network / constellation):
+
+Left side:
+- Your editor → "Edit it in whatever you already use."
+- Figma → "Variables match the CSS tokens."
+- Local files → "Plain HTML and CSS, no build."
+
+Right side:
+- Git → "Every edit is a readable diff."
+- Static hosting → "Anywhere that serves plain files."
+- In your browser → "No install. Open it and it runs."
+
+At the bottom center, small text:
+"One system. Everywhere you work."
+
+Design requirements:
+- Central logo should have a soft golden/yellow glow and subtle light rays
+- Connecting lines should be thin, slightly glowing, and elegant
+- Cards should be dark with soft borders and small icons
+- Layout should feel balanced and premium
+- On mobile, stack the cards nicely while keeping the central logo
+
+### Animation Requirements (important)
+
+Add subtle, high-quality animations:
+
+1. On scroll into view:
+   - Cards gently fade + rise up (staggered)
+   - Connecting lines in the diagram draw themselves slowly
+   - Central logo has a soft pulse / breathing glow
+
+2. Hover states:
+   - Feature cards lift slightly and border becomes slightly brighter
+   - Diagram cards get a soft glow on hover
+
+3. Keep animations smooth and elegant (not flashy). Prefer Framer Motion or pure CSS with good easing (ease-out / cubic-bezier).
+
+### Technical Notes
+- Use Tailwind CSS if possible
+- Keep everything self-contained so it can be dropped into my existing page
+- Match the existing font stack and color variables of my current page as closely as possible
+- Make the sections fully responsive
+
+Please implement both sections cleanly and make the animations feel premium and intentional.
+
+the link of original website : https://umbra-agency-template.aura.build/
+
+can yo open website ? 
+ok you add this part , now make them be like the rest of the page and this stuff be about our app 
+pull first and you design of this component are good but not close enoght , i add two pic of how they should look like in the deign folder , try to make them like it and make like our website system and color

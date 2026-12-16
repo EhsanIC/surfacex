@@ -100,8 +100,8 @@ for this section "Passive recon in one place" remove the eyebrowe thing "About S
 ok on the Scope control section , remove shild and x thing . 
 and make the dot on the radar more random closer and fardhere the center and more random and when the radar line pass them insted of getting grey they disspier . and make the cetner orang on radar smaller , it make look better
 //======================================================================================================================
-do some cool stuff to "How a scan works" section , some animation and stuff like that make it cool like reset of page 
+ok , 1. the origan line on box 2 is don't go alway to right (line should get fill) and running tage , make a simple orang text .
+2. the line that move on numbers , should be under the cercle numbers not on top of them , the line should be on top of gray line and under there cercle numbers 
 
-no it too much and point less , reverse the change and rebuild the "How a scan works" form zero , not something like before , commit and push and only chagn the "How a scan works" section
 
-i add a new pic for a design of this section , build something like that make cool with needed animation and extra stuff make it match our website , commit and push
+you know what , the line moving on cercle is too much just remove it and that it push

@@ -91,136 +91,17 @@ the new change button should be looking different for three other button next to
 i want to add this app as a portfoliio project so recurter can come and see it and intract with it , for that remove the auth on panel , add a empty page for the landing(for now empty) , reset the database again and add add a lot of fake data for muchup(some part of this muckup data going to be on the landing page(maybe)) fake should be with real names like "ford bug bounty program" , "tesla company" , "sound cloud" "netflix" "proton vpn" and etc(anything make like it a real work)(related domains) , and i not going to run the worker ever so don't wory about it .  
 
 hy remove the auth system to panel , and make the showing data more response in every page specall the list 
+
+ok litsten , the change are greet , but the about the radar has still one more useless cercle inside it remove it that too . the glowing dots in radar are cool but add them in random place of cercle pls . 
+remove this text "NINE SOURCES · NOTHING SENT TO THE TARGET" and remove this too "Passive recon.
+Everything that changed." 
+for this section "Passive recon in one place" remove the eyebrowe thing "About SurfaceX" and change the title too "About SurfaceX Passive recon" or something like that , commit and push
+
+ok on the Scope control section , remove shild and x thing . 
+and make the dot on the radar more random closer and fardhere the center and more random and when the radar line pass them insted of getting grey they disspier . and make the cetner orang on radar smaller , it make look better
 //======================================================================================================================
-hy clone this project http://github.com/ehsanIC/surfacex , and i give you some file in the design folder and i want to you create a good landing page , here is a propt for it (but still do what you think is best) (use our own design system as possible) -> 
+do some cool stuff to "How a scan works" section , some animation and stuff like that make it cool like reset of page 
 
-Design a single-page portfolio case study for a personal project called SurfaceX, an attack surface scanner for authorized security programs. This is not a product page. No pricing, testimonials, fake stats, or "trusted by" logos. It should show how I think and build.
+no it too much and point less , reverse the change and rebuild the "How a scan works" form zero , not something like before , commit and push and only chagn the "How a scan works" section
 
-Style: dark, technical, minimal. Background #030303, accent orange #FF5F1F, muted gray #a3a3a3. Fonts: Orbitron for the hero headline, Sarpanch for everything else. Sharp corners, thin 1px borders, no gradients except a dark overlay on the hero. Use one orange accent moment per section at most.
-
-Hero: full-bleed background image (placeholder slot I will fill) with a dark overlay. Headline: "See your whole surface. Touch it as little as possible." One-line description, a small "Personal project" tag, and two buttons: "View on GitHub" and "Watch demo".
-
-Sections, in order:
-1. Demo: large screenshot frame of the dashboard (placeholder) plus a 30 to 60 second video slot. Add two smaller screenshots for change tracking and search.
-2. The idea: 2 to 3 sentences on why I built it. Most recon tools are fast, noisy scripts; I wanted a small, controlled system that keeps results organized over time.
-3. Architecture: diagram of Dashboard (Next.js) -> API (FastAPI + Postgres) <- Worker (Python, my machine). One short note: the worker only makes outbound HTTPS calls and never holds database credentials.
-4. Safety by design: 5 short items: scope checks on every result, opt-in active stages, low rate limits, ports need double authorization, full audit log.
-5. Pipeline: 5 steps (Subdomains, DNS, HTTP probing, Ports, Vulnerabilities) with a label under each showing what it touches: third-party sources only, DNS servers only, target (rate limited), target (opt-in), target (opt-in, coming soon).
-6. Engineering decisions: 3 to 4 short notes, e.g. only an explicit NXDOMAIN marks a host unresolved, redirects are followed only on the same host so scans never leave scope, three separate timestamps for seen/resolved/checked.
-7. Tech stack: Next.js, TypeScript, Tailwind, shadcn/ui, FastAPI, PostgreSQL, Python, dnsx, httpx, naabu, Nuclei.
-8. Search syntax: a small code-style box showing example queries like tech:wordpress port:443 new:7d.
-9. Roadmap: shipped vs planned, two columns.
-10. Footer: GitHub, LinkedIn, email, and one line: "For security testing you are authorized to perform."
-
-Layout: left-aligned text, max width 1200px, generous spacing, responsive down to mobile. Plain sentence-case headings, no all-caps eyebrow labels above every heading, no emoji, no numbered markers except on the pipeline steps. Keep copy short and concrete.
-
-
-the change are not good at all , forget and remove them  , i want exacly the landing page html as our page but change component , don't rebuild thing just use landing_page . after getting don commit and push
-
-
-ok i add a new file SurfaceX Landing Page - SurfaceX portfolio page.hmtl , i want to rebuil the landing page by this with this prompt -> 
-Build a single-page portfolio case study for my project SurfaceX (an attack surface scanner) using Next.js, TypeScript and Tailwind. Match the attached design exactly: dark #030303 background, orange accent #FF5F1F, muted gray #a3a3a3, Orbitron for the hero headline and Sarpanch for everything else, sharp corners, 1px #232323 borders.
-
-BACKGROUND (the most important part). Make one continuous background out of two layers:
-1. Hero image: use hero_section_background.jpg as a full-width layer, 900px tall, positioned "60% 40%" with cover. On top of it add two gradients: a left-to-right one (rgba(3,3,3,.85) to transparent) so the headline stays readable, and a top-to-bottom one that fades to #030303 at the bottom so the image dissolves into the page.
-2. Particle field: a fixed, full-viewport Three.js canvas (z-index 0, pointer-events none) behind all content, with about 12,000 orange points (PointsMaterial, size 1.5, additive blending, opacity .6, color #FF5F1F, FogExp2). It must render ABOVE the hero image and BELOW the text, so the particles appear to float inside the glow.
-Scroll behavior: map scroll progress to camera z (600 to 150) and a slow rotation of the point cloud; lerp the progress (0.05) for smoothness. Fade particle opacity down toward the bottom of the page so the lower sections stay readable. Respect prefers-reduced-motion (no rotation, no scroll mapping). Dynamically import Three.js on the client only.
-
-PAGE: sections in this order: hero (Personal project tag, headline "See your whole surface. Touch it as little as possible.", one paragraph, buttons View on GitHub and Watch demo), dashboard (large 16:8 media slot plus two 16:9 slots), why I built it plus a 3-box architecture diagram (Dashboard, API, Worker), safe by design (5 cards) and a 5-step pipeline strip, engineering decisions (3 cards), stack chips, a monospace search-syntax box, roadmap (Shipped, Next), footer.
-
-Rules: container max-width 1200px with 64px side padding, collapsing to a single column below 768px. Cards are bg rgba(10,10,10,.8) with a 1px border. Use real <a> and <button> elements, 44px minimum tap targets, visible focus outlines, and text contrast of at least 4.5:1. Keep copy short; no pricing, testimonials, or fake stats. Replace media slots with next/image placeholders I can swap later.
-
-the related file are in the design folder , the compnent i want to you change are the "Passive recon in one place" and "Built-in safety and search" parts and here is a prompt for it -> 
-I already have a dark-mode landing page (the SurfaceX Portfolio page). 
-
-I want you to add two new premium sections inspired by the Umbra Agency template. These sections should feel high-end, minimal, and modern. Match the existing dark aesthetic of my page (near-black backgrounds, subtle borders, clean typography).
-
-### Section 1: Feature Cards Grid (4 cards)
-
-Create a section with a 2x2 grid of large rounded cards on a pure black / very dark background.
-
-Each card contains:
-- A soft isometric line illustration (thin white/gray strokes on dark background)
-- A bold white title
-- A short muted description underneath
-
-Here are the exact cards:
-
-1. **The centred hero**
-   Illustration: Browser window floating in space with a vertical line and a small rectangle above it (like a centered hero layout).
-   Description: "One sentence, two buttons, dead centre. Forty times out of forty."
-
-2. **Three feature cards**
-   Illustration: Three cubes connected to a central node with thin lines (like a hierarchy diagram).
-   Description: "Thin outlined icons, equal widths, and not one decision about hierarchy."
-
-3. **The colour wash**
-   Illustration: A browser window with a soft glowing violet/purple haze near the top and a small light source.
-   Description: "A violet haze near the top, doing no work at all."
-
-4. **Forty sites, one layout**
-   Illustration: Multiple overlapping browser windows stacked in perspective (like a fan of pages).
-   Description: "Ten studios, ten price points, and a client who cannot tell them apart until the invoice arrives."
-
-Design requirements:
-- Cards should have subtle border (1px solid #222 or similar)
-- Soft rounded corners (16–24px)
-- Equal height cards
-- Generous padding
-- Very subtle hover effect (slight lift + border brightness)
-- The illustrations should feel clean, technical, and isometric (not cartoonish)
-
-### Section 2: "One system. Everywhere you work." Diagram
-
-Create a full-width dark section with a central glowing circular logo (a metallic/silver "U" or abstract mark).
-
-Around the center, place 6 floating cards connected with thin glowing lines (like a network / constellation):
-
-Left side:
-- Your editor → "Edit it in whatever you already use."
-- Figma → "Variables match the CSS tokens."
-- Local files → "Plain HTML and CSS, no build."
-
-Right side:
-- Git → "Every edit is a readable diff."
-- Static hosting → "Anywhere that serves plain files."
-- In your browser → "No install. Open it and it runs."
-
-At the bottom center, small text:
-"One system. Everywhere you work."
-
-Design requirements:
-- Central logo should have a soft golden/yellow glow and subtle light rays
-- Connecting lines should be thin, slightly glowing, and elegant
-- Cards should be dark with soft borders and small icons
-- Layout should feel balanced and premium
-- On mobile, stack the cards nicely while keeping the central logo
-
-### Animation Requirements (important)
-
-Add subtle, high-quality animations:
-
-1. On scroll into view:
-   - Cards gently fade + rise up (staggered)
-   - Connecting lines in the diagram draw themselves slowly
-   - Central logo has a soft pulse / breathing glow
-
-2. Hover states:
-   - Feature cards lift slightly and border becomes slightly brighter
-   - Diagram cards get a soft glow on hover
-
-3. Keep animations smooth and elegant (not flashy). Prefer Framer Motion or pure CSS with good easing (ease-out / cubic-bezier).
-
-### Technical Notes
-- Use Tailwind CSS if possible
-- Keep everything self-contained so it can be dropped into my existing page
-- Match the existing font stack and color variables of my current page as closely as possible
-- Make the sections fully responsive
-
-Please implement both sections cleanly and make the animations feel premium and intentional.
-
-the link of original website : https://umbra-agency-template.aura.build/
-
-can yo open website ? 
-ok you add this part , now make them be like the rest of the page and this stuff be about our app 
-pull first and you design of this component are good but not close enoght , i add two pic of how they should look like in the deign folder , try to make them like it and make like our website system and color
+i add a new pic for a design of this section , build something like that make cool with needed animation and extra stuff make it match our website , commit and push

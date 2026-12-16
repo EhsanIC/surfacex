@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 "use client"
 
 import { useEffect, useRef } from "react"
@@ -8,7 +9,9 @@ import { useEffect, useRef } from "react"
 // with lerped smoothing (0.05) and a slow cloud rotation. Opacity fades
 // toward the bottom of the page so lower sections stay readable.
 // prefers-reduced-motion: single static frame, no rotation or mapping.
-// Three.js is dynamically imported on the client only.
+// Three.js is dynamically imported on the client only, from the vendored
+// build in lib/three.module.js — so the build never depends on the
+// `three` package being present in node_modules.
 
 const PARTICLE_COUNT = 12000
 const PARTICLE_SIZE = 1.5
@@ -25,13 +28,13 @@ export function ParticleField() {
 
     let cancelled = false
     let frameId = 0
-    let renderer: import("three").WebGLRenderer | undefined
-    let geometry: import("three").BufferGeometry | undefined
-    let material: import("three").PointsMaterial | undefined
+    let renderer: any
+    let geometry: any
+    let material: any
     let onResize: (() => void) | undefined
 
     async function init() {
-      const THREE = await import("three")
+      const THREE: any = await import("../../lib/three.module.js")
       if (cancelled || !mountRef.current) return
 
       const reducedMotion = window.matchMedia(

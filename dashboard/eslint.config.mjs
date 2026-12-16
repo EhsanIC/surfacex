@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Vendored Three.js builds (MIT) — imported by particle-field.tsx.
+    "lib/three.module.js",
+    "lib/three.core.js",
   ]),
   {
     // Data fetching on mount is intentional in these client-side resources.

@@ -1652,6 +1652,8 @@ CHANGE_KINDS = [
     "service_status_changed",
     "service_title_changed",
     "service_tech_changed",
+    "port_new",
+    "cert_changed",
 ]
 
 

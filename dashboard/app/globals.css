@@ -453,3 +453,323 @@
     transform: none;
   }
 }
+
+/* Marquee items (desktop design: icon + label, larger padding on wide
+   screens; mobile file proportions below that). */
+.mq-mask {
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+}
+.mq-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 20px 30px;
+  font-size: 15px;
+  font-weight: 500;
+  color: #8a8a8a;
+  white-space: nowrap;
+}
+@media (min-width: 1025px) {
+  .mq-item {
+    gap: 10px;
+    padding: 26px 38px;
+  }
+}
+
+/* Safety hub: desktop design (.sx-hub in the desktop design file) at
+   wide widths; mobile-file stacking (single column, radar core first)
+   below 1025px. */
+.sx-hub {
+  --D: clamp(210px, 18.5vw, 264px);
+  position: relative;
+  isolation: isolate;
+  margin-top: 34px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 18px;
+}
+.sx-hub__wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 0;
+  display: none;
+}
+.sx-hw {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.14);
+  stroke-width: 1;
+  stroke-dasharray: 3 5;
+  opacity: 0;
+  transition: opacity 1.1s ease 0.25s;
+}
+.sx-hub.in .sx-hw {
+  opacity: 1;
+}
+.sx-hw-pulse {
+  fill: none;
+  stroke: #ff5f1f;
+  stroke-width: 1.6;
+  stroke-dasharray: 7 93;
+  opacity: 0;
+  filter: drop-shadow(0 0 4px rgba(255, 95, 31, 0.85));
+  animation: sx-hw-run 7s linear infinite;
+  animation-play-state: paused;
+}
+.sx-hub.in .sx-hw-pulse {
+  animation-play-state: running;
+}
+@keyframes sx-hw-run {
+  0% {
+    stroke-dasharray: 7 93;
+    stroke-dashoffset: 7;
+    opacity: 0;
+  }
+  6% {
+    opacity: 0.9;
+  }
+  94% {
+    opacity: 0.9;
+  }
+  100% {
+    stroke-dasharray: 7 93;
+    stroke-dashoffset: -93;
+    opacity: 0;
+  }
+}
+.sx-hub__col {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sx-hub__card {
+  position: relative;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  width: 100%;
+  padding: 20px;
+  border: 1px solid #232323;
+  background: rgba(10, 10, 10, 0.85);
+  transition: border-color 0.5s ease;
+  box-sizing: border-box;
+  text-align: left;
+}
+.sx-hub__card:hover {
+  border-color: #363636;
+}
+.landing-js .sx-hub__card {
+  opacity: 0;
+}
+.landing-js .sx-hub.in .sx-hub__card {
+  opacity: 1;
+  animation: sx-rise2 0.95s cubic-bezier(0.22, 1, 0.36, 1) var(--sx-d, 0s) backwards;
+}
+@keyframes sx-rise2 {
+  from {
+    opacity: 0;
+    translate: 0 24px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+.sx-hub__ico {
+  display: block;
+  width: 26px;
+  height: 26px;
+  padding-top: 1px;
+  color: #a3a3a3;
+}
+.sx-hub__ico svg {
+  width: 24px;
+  height: 24px;
+  overflow: visible;
+}
+.sx-hub__ico .ac {
+  color: #ff5f1f;
+}
+.sx-hub__t {
+  display: block;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: #fafafa;
+}
+.sx-hub__d {
+  display: block;
+  margin-top: 4px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #a3a3a3;
+}
+.sx-hub__port {
+  position: absolute;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background: #f4f1e8;
+  box-shadow:
+    0 0 0 3px rgba(255, 255, 255, 0.08),
+    0 0 10px rgba(255, 255, 255, 0.65);
+  z-index: 3;
+  display: none;
+}
+.sx-hub__col--l .sx-hub__port {
+  right: -4px;
+}
+.sx-hub__col--r .sx-hub__port {
+  left: -4px;
+}
+.sx-hub__core {
+  order: -1;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.sx-corebadge {
+  position: relative;
+  width: 118px;
+  height: 118px;
+  border-radius: 50%;
+  background: #050505;
+  border: 1px solid #2a2a2a;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.sx-core-sweep {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, rgba(255, 95, 31, 0.3), transparent 72deg);
+  animation: spin 4.5s linear infinite reverse;
+}
+.sx-core-ring {
+  position: absolute;
+  inset: 14px;
+  border: 1px dashed #333333;
+  border-radius: 50%;
+  animation: spin 26s linear infinite;
+}
+.sx-core-icon {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  flex-shrink: 0;
+}
+.sx-blip {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: sx-blip 4.5s linear infinite;
+}
+@keyframes sx-blip {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  3% {
+    opacity: 1;
+    transform: scale(1.45);
+  }
+  8% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  14%,
+  100% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+.sx-hub__cap {
+  margin-top: 18px;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  line-height: 1.7;
+  text-align: center;
+  color: #8a8a8a;
+}
+@media (min-width: 1025px) {
+  .sx-hub {
+    grid-template-columns:
+      minmax(0, 330px) minmax(28px, 1fr) calc(var(--D) * 1.2)
+      minmax(28px, 1fr) minmax(0, 330px);
+    gap: 0;
+  }
+  .sx-hub__wires {
+    display: block;
+  }
+  .sx-hub__port {
+    display: block;
+  }
+  .sx-hub__col--l {
+    grid-column: 1;
+  }
+  .sx-hub__col--r {
+    grid-column: 5;
+  }
+  .sx-hub__core {
+    order: 0;
+    grid-column: 3;
+  }
+  .sx-corebadge {
+    width: 148px;
+    height: 148px;
+  }
+  .sx-core-ring,
+  .sx-blipm,
+  .sx-hub__cap {
+    display: none;
+  }
+}
+@media (min-width: 1025px) and (max-width: 1180px) {
+  .sx-hub {
+    grid-template-columns:
+      minmax(0, 300px) minmax(20px, 1fr) calc(var(--D) * 1.15)
+      minmax(20px, 1fr) minmax(0, 300px);
+  }
+  .sx-hub__card {
+    padding: 18px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .landing-js .sx-hub__card {
+    opacity: 1;
+    animation: none;
+  }
+  .sx-hw-pulse {
+    animation: none !important;
+    opacity: 0 !important;
+  }
+  .sx-hw {
+    opacity: 1;
+    transition: none;
+  }
+  .sx-blip {
+    animation: none !important;
+    opacity: 0.35;
+  }
+}

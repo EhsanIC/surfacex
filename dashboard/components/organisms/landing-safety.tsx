@@ -9,40 +9,43 @@ const iconProps = {
   strokeWidth: 1.4,
   strokeLinecap: "round",
   strokeLinejoin: "round",
-  className: "h-6 w-6 overflow-visible",
+  "aria-hidden": true,
 } as const
 
-type HubCardData = { title: string; text: string; icon: ReactNode }
+type HubCardData = { title: string; text: string; icon: ReactNode; delay: string }
 
 const leftCards: HubCardData[] = [
   {
     title: "Passive discovery",
     text: "Subdomains from nine third-party sources. Nothing sent to the target.",
+    delay: ".15s",
     icon: (
-      <svg {...iconProps} aria-hidden="true">
+      <svg {...iconProps}>
         <circle cx="10.5" cy="10.5" r="6.5" />
         <path d="M15.3 15.3 21 21" />
-        <circle cx="10.5" cy="10.5" r="2" fill="#FF5F1F" stroke="none" />
+        <circle className="ac" cx="10.5" cy="10.5" r="2" fill="currentColor" stroke="none" />
       </svg>
     ),
   },
   {
     title: "Scope control",
     text: "Every result is checked against the program scope before it is stored.",
+    delay: ".35s",
     icon: (
-      <svg {...iconProps} aria-hidden="true">
+      <svg {...iconProps}>
         <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z" />
-        <path d="M9 12l2 2 4-4" stroke="#FF5F1F" />
+        <path className="ac" d="M9 12l2 2 4-4" />
       </svg>
     ),
   },
   {
     title: "Low-impact probing",
     text: "Slow rates and short timeouts. Redirects only on the same host.",
+    delay: ".55s",
     icon: (
-      <svg {...iconProps} aria-hidden="true">
+      <svg {...iconProps}>
         <path d="M3 12h4l3-8 4 16 3-8h4" />
-        <circle cx="14" cy="6" r="1.8" fill="#FF5F1F" stroke="none" />
+        <circle className="ac" cx="14" cy="6" r="1.8" fill="currentColor" stroke="none" />
       </svg>
     ),
   },
@@ -52,29 +55,32 @@ const rightCards: HubCardData[] = [
   {
     title: "Change tracking",
     text: "Only what is new since the last scan. The first run stays quiet.",
+    delay: ".15s",
     icon: (
-      <svg {...iconProps} aria-hidden="true">
+      <svg {...iconProps}>
         <path d="M4 12a8 8 0 0 1 14-5l2 2M20 12a8 8 0 0 1-14 5l-2-2" />
-        <path d="M20 4v5h-5M4 20v-5h5" stroke="#FF5F1F" />
+        <path className="ac" d="M20 4v5h-5M4 20v-5h5" />
       </svg>
     ),
   },
   {
     title: "Search & export",
     text: "Shodan-style queries across hosts and services, with CSV export.",
+    delay: ".35s",
     icon: (
-      <svg {...iconProps} aria-hidden="true">
+      <svg {...iconProps}>
         <rect x="3" y="4" width="18" height="16" rx="2" />
         <path d="m7 9.5 3 3-3 3" />
-        <path d="M12.5 15.5H17" stroke="#FF5F1F" />
+        <path className="ac" d="M12.5 15.5H17" />
       </svg>
     ),
   },
   {
     title: "Audit log",
     text: "Who started each scan, on what, with which stages, and when.",
+    delay: ".55s",
     icon: (
-      <svg {...iconProps} aria-hidden="true">
+      <svg {...iconProps}>
         <path d="M6 3h8l4 4v14H6z" />
         <path d="M14 3v4h4" />
         <path d="M9 12h6M9 16h4" />
@@ -83,7 +89,21 @@ const rightCards: HubCardData[] = [
   },
 ]
 
-const blips = [
+// Desktop radar blips (SVG circles inside .sx-core-icon).
+const coreBlips = [
+  { cx: 54, cy: 38, delay: "4.27s" },
+  { cx: 36, cy: 44, delay: "0.84s" },
+  { cx: 62, cy: 60, delay: "2.88s" },
+  { cx: 44, cy: 64, delay: "1.96s" },
+  { cx: 74, cy: 44, delay: "3.55s" },
+  { cx: 26, cy: 58, delay: "1.36s" },
+  { cx: 68, cy: 80, delay: "2.64s" },
+  { cx: 24, cy: 28, delay: "0.62s" },
+  { cx: 56, cy: 14, delay: "4.38s" },
+] as const
+
+// Mobile radar blips (span dots, mobile design file).
+const mobileBlips = [
   { left: "34%", top: "30%", animationDelay: ".6s" },
   { left: "62%", top: "42%", animationDelay: "1.8s" },
   { left: "44%", top: "63%", animationDelay: "2.7s" },
@@ -93,18 +113,18 @@ const blips = [
 
 function HubCard({ card }: { card: HubCardData }) {
   return (
-    <div className="grid w-full grid-cols-[26px_minmax(0,1fr)] items-start gap-3 border border-[#232323] bg-[rgba(10,10,10,0.85)] p-5 text-left transition-colors duration-500 hover:border-[#363636]">
-      <span className="block h-[26px] w-[26px] pt-px text-[#a3a3a3]">
+    <div
+      className="sx-hub__card"
+      style={{ "--sx-d": card.delay } as CSSProperties}
+    >
+      <span className="sx-hub__ico" aria-hidden="true">
         {card.icon}
       </span>
       <span>
-        <span className="block text-[17px] leading-[1.3] font-medium text-[#fafafa]">
-          {card.title}
-        </span>
-        <span className="mt-1 block text-sm leading-[1.55] text-[#a3a3a3]">
-          {card.text}
-        </span>
+        <span className="sx-hub__t">{card.title}</span>
+        <span className="sx-hub__d">{card.text}</span>
       </span>
+      <i className="sx-hub__port" aria-hidden="true" />
     </div>
   )
 }
@@ -123,39 +143,51 @@ export function LandingSafety() {
           </p>
         </div>
 
-        <div className="mt-8 grid grid-cols-1 items-center gap-5 lg:grid-cols-[minmax(0,330px)_minmax(180px,1fr)_minmax(0,330px)] lg:gap-x-7">
-          <ul className="order-2 flex list-none flex-col gap-[18px] p-0 lg:order-1">
+        <div className="sx-hub" data-reveal data-sx-hub>
+          <svg className="sx-hub__wires" id="sxHubWires" aria-hidden="true" />
+          <ul className="sx-hub__col sx-hub__col--l">
             {leftCards.map((card) => (
-              <li key={card.title} data-reveal>
+              <li key={card.title}>
                 <HubCard card={card} />
               </li>
             ))}
           </ul>
 
-          <div className="order-1 flex flex-col items-center lg:order-2">
-            <div
-              aria-hidden="true"
-              className="relative h-[118px] w-[118px] shrink-0 overflow-hidden rounded-full border border-[#2a2a2a] bg-[#050505] md:h-[148px] md:w-[148px]"
-            >
-              <span className="core-sweep" />
-              <span className="core-ring" />
-              <span className="absolute top-1/2 left-1/2 h-[9px] w-[9px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#FF5F1F]" />
-              {blips.map((blip) => (
-                <span key={`${blip.left}-${blip.top}`} className="blip" style={blip} />
+          <div className="sx-hub__core">
+            <div className="sx-corebadge" aria-hidden="true">
+              <span className="sx-core-sweep" />
+              <span className="sx-core-ring" />
+              <svg className="sx-core-icon" viewBox="0 0 100 100" fill="none" aria-hidden="true">
+                {coreBlips.map((blip) => (
+                  <circle
+                    key={`${blip.cx}-${blip.cy}`}
+                    cx={blip.cx}
+                    cy={blip.cy}
+                    r="2.6"
+                    fill="#ffffff"
+                    className="sx-blip"
+                    style={{ animationDelay: blip.delay }}
+                  />
+                ))}
+                <circle cx="50" cy="50" r="2.2" fill="#FF5F1F" />
+              </svg>
+              <span className="sx-blipm absolute top-1/2 left-1/2 z-[2] h-[9px] w-[9px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#FF5F1F]" />
+              {mobileBlips.map((blip) => (
+                <span
+                  key={`${blip.left}-${blip.top}`}
+                  className="blip sx-blipm z-[2]"
+                  style={blip}
+                />
               ))}
             </div>
-            <p className="mt-[18px] max-w-[280px] text-center font-mono text-xs leading-[1.7] text-[#8a8a8a]">
+            <p className="sx-hub__cap">
               scope first · low impact · change tracking · auditable
             </p>
           </div>
 
-          <ul className="order-3 flex list-none flex-col gap-[18px] p-0">
-            {rightCards.map((card, index) => (
-              <li
-                key={card.title}
-                data-reveal
-                style={{ "--d": `${index * 0.12}s` } as CSSProperties}
-              >
+          <ul className="sx-hub__col sx-hub__col--r">
+            {rightCards.map((card) => (
+              <li key={card.title}>
                 <HubCard card={card} />
               </li>
             ))}

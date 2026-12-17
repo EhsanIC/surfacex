@@ -12,7 +12,7 @@ const diffRows = [
 const cardClass =
   "relative flex min-w-0 flex-col overflow-hidden border border-[#232323] bg-[rgba(10,10,10,0.85)] p-6 transition-colors duration-500 hover:border-[#363636] md:p-8"
 const visClass =
-  "relative flex w-full flex-1 items-center justify-center md:min-h-[200px]"
+  "relative flex w-full flex-1 items-center justify-center min-h-[200px] max-[560px]:min-h-0 lg:min-h-[238px]"
 const txtTitleClass = "m-0 text-[21px] font-medium text-[#fafafa]"
 const txtBodyClass =
   "mx-auto mt-2 max-w-[44ch] text-[15px] leading-[1.6] text-[#a3a3a3]"

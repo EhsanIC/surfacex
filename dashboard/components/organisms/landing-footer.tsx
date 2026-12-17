@@ -19,7 +19,7 @@ const radarMarkStyle: CSSProperties = {
 }
 
 const linkClass =
-  `inline-flex min-h-11 items-center text-[14.5px] text-[#d8d8d8] transition-colors hover:text-[#FF5F1F] ${focusClass}`
+  `inline-flex items-center text-[14.5px] text-[#d8d8d8] transition-colors hover:text-[#FF5F1F] ${focusClass}`
 
 export function LandingFooter() {
   return (
@@ -27,7 +27,7 @@ export function LandingFooter() {
       <LandingContainer>
         <div
           data-reveal
-          className="relative overflow-hidden rounded-[28px] border border-[#232323] bg-[#050505] px-[22px] pt-10 pb-[30px] md:rounded-[28px] md:px-12 md:pt-14"
+          className="relative overflow-hidden rounded-[20px] border border-[#232323] bg-[#050505] px-[clamp(22px,5vw,48px)] pt-[clamp(40px,6vw,56px)] pb-[30px] min-[561px]:rounded-[28px]"
         >
           <Image
             src="/landing/footer.jpg"
@@ -41,8 +41,8 @@ export function LandingFooter() {
             className="absolute inset-0 bg-[linear-gradient(180deg,rgba(3,3,3,0.45)_0%,rgba(3,3,3,0.12)_45%,rgba(3,3,3,0.55)_100%),linear-gradient(90deg,rgba(3,3,3,0.62)_0%,rgba(3,3,3,0.15)_55%,rgba(3,3,3,0.3)_100%)]"
           />
           <div className="relative z-[1]">
-            <div className="grid grid-cols-2 gap-x-10 gap-y-9 lg:grid-cols-[2fr_1fr]">
-              <div className="col-span-2 lg:col-span-1">
+            <div className="grid grid-cols-2 gap-x-10 gap-y-9 min-[861px]:grid-cols-[2fr_1fr] min-[861px]:gap-y-10">
+              <div className="col-span-2 min-[861px]:col-span-1">
                 <div className="flex items-center gap-3 text-xl font-semibold text-[#fafafa]">
                   <span
                     aria-hidden="true"
@@ -65,8 +65,8 @@ export function LandingFooter() {
                   </a>
                 </div>
               </div>
-              <nav className="foot-col flex flex-col gap-[13px]" aria-label="Links">
-                <h3 className="m-0 mb-1.5 text-sm font-semibold text-[#fafafa]">
+              <nav className="flex flex-col gap-[13px]" aria-label="Links">
+                <h3 className="m-0 mb-[5px] text-sm font-semibold text-[#fafafa]">
                   Links
                 </h3>
                 <a
@@ -96,7 +96,7 @@ export function LandingFooter() {
               SurfaceX
             </div>
 
-            <div className="mt-[26px] flex flex-wrap justify-between gap-x-8 gap-y-2.5 border-t border-[rgba(255,255,255,0.16)] pt-6 text-[13px] text-[#a3a3a3]">
+            <div className="flex flex-wrap justify-between gap-x-8 gap-y-2.5 border-t border-[rgba(255,255,255,0.16)] pt-6 text-[13px] text-[#a3a3a3]">
               <span>© 2026 SurfaceX. All rights reserved.</span>
               <span>For security testing you are authorized to perform.</span>
             </div>

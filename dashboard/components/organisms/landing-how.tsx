@@ -55,14 +55,15 @@ export function LandingHow() {
           </p>
         </div>
 
-        <div className="relative mt-9 flex flex-col gap-[clamp(36px,6vw,56px)] lg:mt-14">
+        <div data-landing-tl className="relative mt-9 flex flex-col gap-[clamp(36px,6vw,56px)] lg:mt-14">
           <span
+            data-landing-tl-line
             aria-hidden="true"
             className="absolute top-[60px] bottom-[60px] left-[21px] border-l border-dashed border-[#2a2a2a] lg:left-1/2"
           />
 
           <div data-reveal className={rowClass}>
-            <div className={nodeClass} style={{ animationDelay: "0s" }}>
+            <div data-landing-tl-node className={nodeClass} style={{ animationDelay: "0s" }}>
               01
             </div>
             <div className="col-start-2 row-start-1 lg:col-start-1">
@@ -111,7 +112,7 @@ export function LandingHow() {
             style={{ "--d": ".12s" } as CSSProperties}
             className={rowClass}
           >
-            <div className={nodeClass} style={{ animationDelay: "1.8s" }}>
+            <div data-landing-tl-node className={nodeClass} style={{ animationDelay: "1.8s" }}>
               02
             </div>
             <div className="col-start-2 row-start-1 lg:col-start-3">
@@ -193,7 +194,7 @@ export function LandingHow() {
             style={{ "--d": ".24s" } as CSSProperties}
             className={rowClass}
           >
-            <div className={nodeClass} style={{ animationDelay: "3.96s" }}>
+            <div data-landing-tl-node className={nodeClass} style={{ animationDelay: "3.96s" }}>
               03
             </div>
             <div className="col-start-2 row-start-1 lg:col-start-1">

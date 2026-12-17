@@ -99,7 +99,7 @@ for this section "Passive recon in one place" remove the eyebrowe thing "About S
 
 ok on the Scope control section , remove shild and x thing . 
 and make the dot on the radar more random closer and fardhere the center and more random and when the radar line pass them insted of getting grey they disspier . and make the cetner orang on radar smaller , it make look better
-//======================================================================================================================
+
 ok , 1. the origan line on box 2 is don't go alway to right (line should get fill) and running tage , make a simple orang text .
 2. the line that move on numbers , should be under the cercle numbers not on top of them , the line should be on top of gray line and under there cercle numbers 
 
@@ -113,3 +113,19 @@ remove the "Get in touch" section and build https://ai-social-automation.aura.bu
 what you should do remove that part and add a cool footer , make sure it match rest of page 
 
 hay can you give each component section a good space between eachothers ? any thing that standard
+
+
+ok the design general of ui is done for now , but there is a issue . the shadcnui in dashbord is red with sharp angle element and design is orange with round agnle , you see ? we should make them look a like , i want the orang color but with the sharp angles , i want you change the our html file base of that and don't touch the real dashborad for now 
+
+hy add the background footer pls to footer section and mabye move the pic a litel , and remove the usless parts of the footer , and aobout the round and eadge part that better to be round .
+//======================================================================================================================
+
+ok , now i want to you work on the mobil version , build another html next to this one , and make the mobil version on it same stuff but fix for mobile and in general response pls
+
+it really good , but can you update the text content of the page speiccly on the box so it be more about the important stuff pls ? thing that are importnat and intersting about the project , the text shoudl match the visulal thing animation . push after getting done
+
+then , footer still have too many uselless link , it  should be 1 for github repo . 2 for demo . 3 for my protfolio 4 . for my other website , oh add when you add the github link keep the github logo that atach to github rep too ____ i add link later but for now just add link
+
+now footer is too empty , do redesign the element and one sigle github logo on the left is good enoght
+
+under the link put the github repo , remove the extra text "Passive recon and change tracking for authorized security programs."

@@ -1,35 +1,29 @@
 import type { Metadata } from "next"
-import { Orbitron, Sarpanch } from "next/font/google"
+import { Orbitron } from "next/font/google"
 
 import { LandingTemplate } from "@/components/templates/landing-template"
 import { cn } from "@/lib/utils"
 
-// Landing-only fonts (see --font-display / --font-landing in globals.css):
-// Orbitron for the hero headline, Sarpanch for everything else. Scoped to
-// this route's wrapper so the dashboard keeps Geist / Space Grotesk.
+// Landing-only font (see --font-display in globals.css): Orbitron for the
+// hero headline and footer wordmark. Body text keeps the default Geist
+// sans from the root layout, matching design/*.html.
 const orbitron = Orbitron({
   subsets: ["latin"],
   variable: "--font-orbitron",
   weight: ["500", "600"],
 })
 
-const sarpanch = Sarpanch({
-  subsets: ["latin"],
-  variable: "--font-sarpanch",
-  weight: ["400", "500", "600"],
-})
-
 export const metadata: Metadata = {
   title: {
-    absolute: "SurfaceX — See your whole surface",
+    absolute: "SurfaceX — Passive recon and info gathering",
   },
   description:
-    "An attack surface scanner I built for authorized security programs. It maps subdomains, DNS, web services and ports, then shows what changed since the last scan.",
+    "SurfaceX finds subdomains, resolves DNS, probes live HTTP services and shows what changed since the last scan. Every result is checked against the program’s scope.",
 }
 
 export default function Home() {
   return (
-    <div className={cn(orbitron.variable, sarpanch.variable)}>
+    <div className={cn(orbitron.variable)}>
       <LandingTemplate />
     </div>
   )

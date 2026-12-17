@@ -1,4 +1,3 @@
-import { LandingContainer } from "@/components/molecules/landing-section"
 import { landingLinks } from "@/lib/landing-content"
 
 const focusClass =
@@ -12,7 +11,7 @@ export function LandingFooter() {
       id="roadmap"
       className="footwrap relative z-10 scroll-mt-10 pt-[clamp(72px,9vw,128px)]"
     >
-      <LandingContainer>
+      <div className="foot-container">
         <div className="foot" data-reveal>
           <div className="foot-shade" aria-hidden="true" />
           <div className="foot-inner">
@@ -66,7 +65,7 @@ export function LandingFooter() {
             </div>
           </div>
         </div>
-      </LandingContainer>
+      </div>
     </footer>
   )
 }

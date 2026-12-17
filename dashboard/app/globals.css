@@ -646,8 +646,8 @@
 }
 .sx-corebadge {
   position: relative;
-  width: 118px;
-  height: 118px;
+  width: 108px;
+  height: 108px;
   border-radius: 50%;
   background: #050505;
   border: 1px solid #2a2a2a;
@@ -663,13 +663,6 @@
   border-radius: 50%;
   background: conic-gradient(from 0deg, rgba(255, 95, 31, 0.3), transparent 72deg);
   animation: spin 4.5s linear infinite reverse;
-}
-.sx-core-ring {
-  position: absolute;
-  inset: 14px;
-  border: 1px dashed #333333;
-  border-radius: 50%;
-  animation: spin 26s linear infinite;
 }
 .sx-core-icon {
   position: relative;
@@ -703,15 +696,6 @@
     transform: scale(0.85);
   }
 }
-.sx-hub__cap {
-  margin-top: 18px;
-  font-family: ui-monospace, Menlo, Consolas, monospace;
-  font-size: 12px;
-  letter-spacing: 0.05em;
-  line-height: 1.7;
-  text-align: center;
-  color: #8a8a8a;
-}
 @media (min-width: 1025px) {
   .sx-hub {
     grid-template-columns:
@@ -738,11 +722,6 @@
   .sx-corebadge {
     width: 148px;
     height: 148px;
-  }
-  .sx-core-ring,
-  .sx-blipm,
-  .sx-hub__cap {
-    display: none;
   }
 }
 @media (min-width: 1025px) and (max-width: 1180px) {
@@ -771,5 +750,134 @@
   .sx-blip {
     animation: none !important;
     opacity: 0.35;
+  }
+}
+
+/* Footer: layout/size classes ported exactly from
+   design/SurfaceX Landing Page - Mobile.html (.foot* rules). */
+.footwrap {
+  padding-bottom: clamp(56px, 8vw, 96px);
+}
+.foot {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid #232323;
+  border-radius: 28px;
+  background: #050505 url("/landing/footer.jpg") 50% 62% / cover no-repeat;
+  padding: clamp(40px, 6vw, 56px) clamp(22px, 5vw, 48px) 30px;
+}
+.foot-shade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(3, 3, 3, 0.45) 0%, rgba(3, 3, 3, 0.12) 45%, rgba(3, 3, 3, 0.55) 100%),
+    linear-gradient(90deg, rgba(3, 3, 3, 0.62) 0%, rgba(3, 3, 3, 0.15) 55%, rgba(3, 3, 3, 0.3) 100%);
+}
+.foot-inner {
+  position: relative;
+  z-index: 1;
+}
+.foot-cols {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 36px 40px;
+}
+.foot-logo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 20px;
+  font-weight: 600;
+}
+.foot-mark {
+  display: inline-block;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  background: #ff5f1f;
+  -webkit-mask-image: url("/landing/radar-96.png");
+  -webkit-mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-image: url("/landing/radar-96.png");
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  mask-position: center;
+}
+.foot-social {
+  display: flex;
+  gap: 18px;
+  margin-top: 18px;
+}
+.foot-social a {
+  display: inline-flex;
+  color: #fafafa;
+  opacity: 0.9;
+  transition:
+    color 0.25s ease,
+    opacity 0.25s ease;
+}
+.foot-social a:hover {
+  color: #ff5f1f;
+  opacity: 1;
+}
+.foot-social svg {
+  width: 19px;
+  height: 19px;
+  display: block;
+}
+.foot-col {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  min-width: 0;
+}
+.foot-col h3 {
+  margin: 0 0 5px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.foot-col a {
+  font-size: 14.5px;
+  color: #d8d8d8;
+  transition: color 0.25s ease;
+}
+.foot-col a:hover {
+  color: #ff5f1f;
+}
+.foot-word {
+  margin-top: 48px;
+  font-family: var(--font-orbitron), sans-serif;
+  font-size: clamp(44px, 9vw, 104px);
+  line-height: 1;
+  letter-spacing: 0.02em;
+  text-align: center;
+  white-space: nowrap;
+  color: transparent;
+  -webkit-text-stroke: 1px rgba(255, 255, 255, 0.22);
+  user-select: none;
+}
+.foot-base {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px 32px;
+  flex-wrap: wrap;
+  padding-top: 24px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 13px;
+  color: #a3a3a3;
+}
+@media (max-width: 860px) {
+  .foot-cols {
+    grid-template-columns: 1fr 1fr;
+  }
+  .foot-brand {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 560px) {
+  .foot {
+    border-radius: 20px;
   }
 }

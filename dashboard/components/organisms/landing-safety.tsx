@@ -102,15 +102,6 @@ const coreBlips = [
   { cx: 56, cy: 14, delay: "4.38s" },
 ] as const
 
-// Mobile radar blips (span dots, mobile design file).
-const mobileBlips = [
-  { left: "34%", top: "30%", animationDelay: ".6s" },
-  { left: "62%", top: "42%", animationDelay: "1.8s" },
-  { left: "44%", top: "63%", animationDelay: "2.7s" },
-  { left: "70%", top: "68%", animationDelay: ".2s" },
-  { left: "28%", top: "52%", animationDelay: "3.6s" },
-] as const
-
 function HubCard({ card }: { card: HubCardData }) {
   return (
     <div
@@ -156,7 +147,6 @@ export function LandingSafety() {
           <div className="sx-hub__core">
             <div className="sx-corebadge" aria-hidden="true">
               <span className="sx-core-sweep" />
-              <span className="sx-core-ring" />
               <svg className="sx-core-icon" viewBox="0 0 100 100" fill="none" aria-hidden="true">
                 {coreBlips.map((blip) => (
                   <circle
@@ -171,18 +161,7 @@ export function LandingSafety() {
                 ))}
                 <circle cx="50" cy="50" r="2.2" fill="#FF5F1F" />
               </svg>
-              <span className="sx-blipm absolute top-1/2 left-1/2 z-[2] h-[9px] w-[9px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#FF5F1F]" />
-              {mobileBlips.map((blip) => (
-                <span
-                  key={`${blip.left}-${blip.top}`}
-                  className="blip sx-blipm z-[2]"
-                  style={blip}
-                />
-              ))}
             </div>
-            <p className="sx-hub__cap">
-              scope first · low impact · change tracking · auditable
-            </p>
           </div>
 
           <ul className="sx-hub__col sx-hub__col--r">

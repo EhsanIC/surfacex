@@ -106,4 +106,10 @@ ok , 1. the origan line on box 2 is don't go alway to right (line should get fil
 
 you know what , the line moving on cercle is too much just remove it and that it push
 
-remove the Get in touch section and build 
+hy sub my man (AI) , clone this project into a folder and read it 
+
+ok , i want to you do some changes on ui for now , for now just change the html file in the desgin folder ,
+remove the "Get in touch" section and build https://ai-social-automation.aura.build/ footer i also give you the a image of the section i want in design/footer.png
+what you should do remove that part and add a cool footer , make sure it match rest of page 
+
+hay can you give each component section a good space between eachothers ? any thing that standard

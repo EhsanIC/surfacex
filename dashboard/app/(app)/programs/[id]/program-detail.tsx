@@ -75,7 +75,6 @@ export function ProgramDetail({ programId }: { programId: number }) {
     programs,
     loading: programsLoading,
     error: programsError,
-    reload: reloadPrograms,
   } = usePrograms()
   const {
     jobs,
@@ -143,11 +142,6 @@ export function ProgramDetail({ programId }: { programId: number }) {
       reloadDnsSummary(true),
       reloadHttpSummary(true),
     ])
-  }
-
-  async function handleScopeUpdated() {
-    await reloadPrograms()
-    setScopeOpen(false)
   }
 
   function showHosts(view: DataView) {
@@ -348,13 +342,11 @@ export function ProgramDetail({ programId }: { programId: number }) {
             </DialogDescription>
           </DialogHeader>
           <ProgramScopeForm
-            programId={program.id}
             scope={program.scope}
             enabledStages={program.enabled_stages}
             portsAuthorized={program.ports_authorized}
             portProfile={program.port_profile}
             tlsEnabled={program.tls_enabled}
-            onUpdated={handleScopeUpdated}
           />
         </DialogContent>
       </Dialog>

@@ -21,11 +21,6 @@ export default function ProgramsPage() {
   const { programs, loading, error, reload } = usePrograms()
   const [createOpen, setCreateOpen] = useState(false)
 
-  async function handleCreated() {
-    await reload()
-    setCreateOpen(false)
-  }
-
   return (
     <div className="space-y-6">
       <PageHeader
@@ -67,7 +62,7 @@ export default function ProgramsPage() {
               Domains define exactly what the worker is allowed to scan.
             </DialogDescription>
           </DialogHeader>
-          <ProgramCreateForm onCreated={handleCreated} />
+          <ProgramCreateForm />
         </DialogContent>
       </Dialog>
     </div>

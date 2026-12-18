@@ -1,6 +1,5 @@
 "use client"
 
-import { useState } from "react"
 import { SaveIcon } from "lucide-react"
 
 import { Button } from "@/components/atoms/button"
@@ -19,21 +18,17 @@ import {
 } from "@/components/atoms/field"
 import { Select } from "@/components/atoms/select"
 import { Separator } from "@/components/atoms/separator"
-import { Spinner } from "@/components/atoms/spinner"
 import { Textarea } from "@/components/atoms/textarea"
-import { FormMessage } from "@/components/molecules/form-message"
 import { TagList } from "@/components/molecules/tag-list"
-import { apiFetch, errorMessage } from "@/lib/api"
-import type { Program } from "@/lib/types"
+
+const DEMO_DISABLED = "Disabled in the mockup demo"
 
 type ProgramScopeFormProps = {
-  programId: number
   scope: string[]
   enabledStages: string[]
   portsAuthorized: boolean
   portProfile: string
   tlsEnabled: boolean
-  onUpdated: () => void | Promise<void>
 }
 
 function toText(scope: string[]): string {
@@ -41,82 +36,12 @@ function toText(scope: string[]): string {
 }
 
 export function ProgramScopeForm({
-  programId,
   scope,
   enabledStages,
   portsAuthorized,
   portProfile,
   tlsEnabled,
-  onUpdated,
 }: ProgramScopeFormProps) {
-  const [value, setValue] = useState(() => toText(scope))
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState<string | null>(null)
-  const [authorized, setAuthorized] = useState(portsAuthorized)
-  const [profile, setProfile] = useState(portProfile)
-  const [tlsOn, setTlsOn] = useState(tlsEnabled)
-  const [savingPorts, setSavingPorts] = useState(false)
-  const [portsError, setPortsError] = useState<string | null>(null)
-  const [portsSuccess, setPortsSuccess] = useState<string | null>(null)
-
-  const domains = value
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-
-  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setError(null)
-    setSuccess(null)
-    setSaving(true)
-
-    try {
-      const updated = await apiFetch<Program>(`/programs/${programId}/scope`, {
-        method: "PUT",
-        body: JSON.stringify({ domains }),
-      })
-      // Show the normalized list the API stored (lowercase, no "*.").
-      setValue(toText(updated.scope))
-      setSuccess("Scope updated.")
-      await onUpdated()
-    } catch (cause) {
-      setError(errorMessage(cause))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function handlePortsSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setPortsError(null)
-    setPortsSuccess(null)
-    setSavingPorts(true)
-
-    try {
-      const updated = await apiFetch<Program>(
-        `/programs/${programId}/settings`,
-        {
-          method: "PUT",
-          body: JSON.stringify({
-            ports_authorized: authorized,
-            port_profile: profile,
-            tls_enabled: tlsOn,
-          }),
-        }
-      )
-      setAuthorized(updated.ports_authorized)
-      setProfile(updated.port_profile)
-      setTlsOn(updated.tls_enabled)
-      setPortsSuccess("Port settings updated.")
-      await onUpdated()
-    } catch (cause) {
-      setPortsError(errorMessage(cause))
-    } finally {
-      setSavingPorts(false)
-    }
-  }
-
   return (
     <Card>
       <CardHeader>
@@ -134,29 +59,31 @@ export function ProgramScopeForm({
           </p>
           <TagList values={enabledStages} />
         </div>
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={(event) => event.preventDefault()}>
           <FieldGroup>
             <Field>
               <FieldLabel htmlFor="program-scope">Domains</FieldLabel>
               <Textarea
                 id="program-scope"
-                value={value}
-                onChange={(event) => setValue(event.target.value)}
+                defaultValue={toText(scope)}
                 rows={Math.min(10, Math.max(4, scope.length + 1))}
                 spellCheck={false}
-                required
+                disabled
               />
               <FieldDescription>
                 One domain per line. Wildcards and trailing dots are normalized
                 by the API.
               </FieldDescription>
             </Field>
-            <FormMessage message={error} />
-            <FormMessage message={success} variant="success" />
             <Field>
-              <Button type="submit" disabled={saving || domains.length === 0}>
-                {saving ? <Spinner /> : <SaveIcon />}
-                {saving ? "Saving…" : "Save scope"}
+              <p className="text-xs text-muted-foreground">
+                This is a read-only mockup. Saving scope changes is disabled.
+              </p>
+            </Field>
+            <Field>
+              <Button type="submit" disabled title={DEMO_DISABLED}>
+                <SaveIcon />
+                Save scope
               </Button>
             </Field>
           </FieldGroup>
@@ -164,7 +91,7 @@ export function ProgramScopeForm({
 
         <Separator />
 
-        <form onSubmit={handlePortsSubmit} className="space-y-4">
+        <form onSubmit={(event) => event.preventDefault()} className="space-y-4">
           <div className="space-y-1">
             <p className="text-xs font-medium">Ports stage</p>
             <p className="text-xs text-muted-foreground">
@@ -182,8 +109,8 @@ export function ProgramScopeForm({
                 <input
                   id="program-ports-authorized"
                   type="checkbox"
-                  checked={authorized}
-                  onChange={(event) => setAuthorized(event.target.checked)}
+                  defaultChecked={portsAuthorized}
+                  disabled
                   className="size-3.5 accent-primary"
                 />
                 Port scanning is authorized by this program
@@ -201,8 +128,8 @@ export function ProgramScopeForm({
                 <input
                   id="program-tls-enabled"
                   type="checkbox"
-                  checked={tlsOn}
-                  onChange={(event) => setTlsOn(event.target.checked)}
+                  defaultChecked={tlsEnabled}
+                  disabled
                   className="size-3.5 accent-primary"
                 />
                 Grab TLS certificates during HTTP probes
@@ -219,9 +146,9 @@ export function ProgramScopeForm({
               </FieldLabel>
               <Select
                 id="program-port-profile"
-                value={profile}
-                onChange={(event) => setProfile(event.target.value)}
+                defaultValue={portProfile}
                 className="h-8"
+                disabled
               >
                 <option value="top100">Top 100 most common ports</option>
                 <option value="top1000">Top 1000 most common ports</option>
@@ -231,12 +158,15 @@ export function ProgramScopeForm({
                 Changing the profile re-scans IPs at the next ports run.
               </FieldDescription>
             </Field>
-            <FormMessage message={portsError} />
-            <FormMessage message={portsSuccess} variant="success" />
             <Field>
-              <Button type="submit" disabled={savingPorts}>
-                {savingPorts ? <Spinner /> : <SaveIcon />}
-                {savingPorts ? "Saving…" : "Save port settings"}
+              <p className="text-xs text-muted-foreground">
+                This is a read-only mockup. Saving port settings is disabled.
+              </p>
+            </Field>
+            <Field>
+              <Button type="submit" disabled title={DEMO_DISABLED}>
+                <SaveIcon />
+                Save port settings
               </Button>
             </Field>
           </FieldGroup>

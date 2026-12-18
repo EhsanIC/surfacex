@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect } from "react"
 import Link from "next/link"
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react"
 
@@ -18,9 +18,7 @@ import { HostStatus } from "@/components/molecules/host-status"
 import { SourceBadges } from "@/components/molecules/source-badges"
 import { TagList } from "@/components/molecules/tag-list"
 import { useHostChanges } from "@/hooks/use-host-changes"
-import { apiFetch, errorMessage } from "@/lib/api"
 import { formatDate } from "@/lib/format"
-import { clearQueryCache } from "@/lib/query-cache"
 import type { DataHttpService, DataRow } from "@/lib/types"
 
 type HostDetailDialogProps = {
@@ -30,7 +28,6 @@ type HostDetailDialogProps = {
   canNext: boolean
   onPrevious: () => void
   onNext: () => void
-  onChangesAcknowledged?: () => void
 }
 
 function serviceVariant(
@@ -253,39 +250,14 @@ export function HostDetailDialog({
   canNext,
   onPrevious,
   onNext,
-  onChangesAcknowledged,
 }: HostDetailDialogProps) {
   const {
     items: changes,
     loading: changesLoading,
     error: changesError,
-    reload: reloadChanges,
   } = useHostChanges(row?.program_id ?? null, row?.hostname ?? null)
-  const [acknowledging, setAcknowledging] = useState(false)
-  const [ackError, setAckError] = useState<string | null>(null)
 
   const unackedChanges = changes.filter((change) => change.acknowledged_at === null)
-
-  async function acknowledgeShown() {
-    if (!row || unackedChanges.length === 0) {
-      return
-    }
-    setAcknowledging(true)
-    setAckError(null)
-    try {
-      await apiFetch(`/programs/${row.program_id}/changes/acknowledge`, {
-        method: "POST",
-        body: JSON.stringify({ ids: unackedChanges.map((change) => change.id) }),
-      })
-      clearQueryCache(`/programs/${row.program_id}/changes`)
-      await reloadChanges()
-      onChangesAcknowledged?.()
-    } catch (cause) {
-      setAckError(errorMessage(cause))
-    } finally {
-      setAcknowledging(false)
-    }
-  }
 
   useEffect(() => {
     if (!row) {
@@ -412,12 +384,9 @@ export function HostDetailDialog({
                       loading={changesLoading}
                       error={changesError}
                       unackedCount={unackedChanges.length}
-                      onAcknowledge={() => void acknowledgeShown()}
-                      acknowledging={acknowledging}
+                      onAcknowledge={() => {}}
+                      acknowledgeDisabled
                     />
-                    {ackError ? (
-                      <p className="text-xs text-destructive">{ackError}</p>
-                    ) : null}
                   </section>
                 </div>
 

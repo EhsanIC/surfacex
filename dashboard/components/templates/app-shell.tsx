@@ -147,7 +147,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <SidebarMenuItem>
               <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
                 <span className="truncate">
-                  Public panel · sample data
+                  Mockup demo · sample data
                 </span>
               </div>
             </SidebarMenuItem>

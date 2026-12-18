@@ -1,7 +1,6 @@
 "use client"
 
 import { Trash2Icon } from "lucide-react"
-import { useState } from "react"
 
 import { Button } from "@/components/atoms/button"
 import { Skeleton } from "@/components/atoms/skeleton"
@@ -14,46 +13,17 @@ import {
   TableRow,
 } from "@/components/atoms/table"
 import { EmptyState } from "@/components/molecules/empty-state"
-import { FormMessage } from "@/components/molecules/form-message"
 import { StatusBadge } from "@/components/molecules/status-badge"
-import { apiFetch, errorMessage } from "@/lib/api"
 import { formatDate, formatNumber } from "@/lib/format"
 import type { Job } from "@/lib/types"
 
 type JobsTableProps = {
   jobs: Job[]
   loading: boolean
-  onRemoved?: () => void | Promise<void>
+  showActions?: boolean
 }
 
-export function JobsTable({ jobs, loading, onRemoved }: JobsTableProps) {
-  const [removingId, setRemovingId] = useState<number | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
-
-  async function removeJob(job: Job) {
-    if (!onRemoved || removingId !== null) {
-      return
-    }
-    if (
-      !window.confirm(
-        `Remove job #${job.id} for ${job.domain}? This cannot be undone.`
-      )
-    ) {
-      return
-    }
-
-    setRemovingId(job.id)
-    setActionError(null)
-    try {
-      await apiFetch<void>(`/jobs/${job.id}`, { method: "DELETE" })
-      await onRemoved()
-    } catch (cause) {
-      setActionError(`Job #${job.id}: ${errorMessage(cause)}`)
-    } finally {
-      setRemovingId(null)
-    }
-  }
-
+export function JobsTable({ jobs, loading, showActions }: JobsTableProps) {
   if (loading && jobs.length === 0) {
     return (
       <div className="space-y-2">
@@ -75,8 +45,6 @@ export function JobsTable({ jobs, loading, onRemoved }: JobsTableProps) {
 
   return (
     <div className="space-y-2">
-      <FormMessage message={actionError} />
-
       <Table aria-busy={loading} className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
         <TableHeader>
           <TableRow>
@@ -89,7 +57,7 @@ export function JobsTable({ jobs, loading, onRemoved }: JobsTableProps) {
             <TableHead className="hidden lg:table-cell">Started</TableHead>
             <TableHead className="hidden xl:table-cell">Finished</TableHead>
             <TableHead className="hidden md:table-cell">Error</TableHead>
-            {onRemoved ? (
+            {showActions ? (
               <TableHead className="text-right">Actions</TableHead>
             ) : null}
           </TableRow>
@@ -153,19 +121,18 @@ export function JobsTable({ jobs, loading, onRemoved }: JobsTableProps) {
               >
                 {job.error ?? "—"}
               </TableCell>
-              {onRemoved ? (
+              {showActions ? (
                 <TableCell className="text-right">
                   {job.status === "pending" ? (
                     <Button
                       size="xs"
                       variant="ghost"
                       className="text-muted-foreground hover:text-destructive"
-                      onClick={() => void removeJob(job)}
-                      disabled={removingId !== null}
-                      title={`Remove pending job #${job.id}`}
+                      disabled
+                      title="Removing jobs is disabled in the mockup demo"
                     >
                       <Trash2Icon />
-                      {removingId === job.id ? "Removing…" : "Remove"}
+                      Remove
                     </Button>
                   ) : (
                     <span className="text-muted-foreground">—</span>

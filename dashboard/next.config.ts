@@ -1,17 +1,12 @@
 import type { NextConfig } from "next";
 
-const apiUrl = (process.env.API_URL ?? "http://127.0.0.1:8000").replace(
-  /\/+$/,
-  ""
-);
-
 const isDev = process.env.NODE_ENV === "development";
 
-// Static CSP (no nonce): the dashboard is a client-rendered app that only
-// talks to its own origin (/api/backend rewrite), so same-origin script/
-// style/connect with inline allowances for Next's runtime keeps it working
-// while denying framing, plugins, base-uri hijack, and form exfiltration.
-// 'unsafe-eval' and ws: are development-only (React dev overlays / HMR).
+// Static CSP (no nonce): the dashboard is a self-contained client-rendered
+// app backed by bundled mock data, so everything is same-origin. Inline
+// allowances for Next's runtime keep it working while denying framing,
+// plugins, base-uri hijack, and form exfiltration. 'unsafe-eval' and ws: are
+// development-only (React dev overlays / HMR).
 const contentSecurityPolicy = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
@@ -47,14 +42,6 @@ const nextConfig: NextConfig = {
       {
         source: "/:path*",
         headers: securityHeaders,
-      },
-    ];
-  },
-  async rewrites() {
-    return [
-      {
-        source: "/api/backend/:path*",
-        destination: `${apiUrl}/:path*`,
       },
     ];
   },

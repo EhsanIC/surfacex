@@ -3,16 +3,13 @@
 import Link from "next/link"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { SearchIcon, XIcon } from "lucide-react"
-import { toast } from "sonner"
 import { cn } from "cn"
 
 import { Badge } from "@/components/atoms/badge"
 import { Button, buttonVariants } from "@/components/atoms/button"
 import { Input } from "@/components/atoms/input"
 import { Skeleton } from "@/components/atoms/skeleton"
-import { Spinner } from "@/components/atoms/spinner"
 import { EmptyState } from "@/components/molecules/empty-state"
-import { ApiError, apiFetch, errorMessage } from "@/lib/api"
 import { formatDate, formatRelativeTime } from "@/lib/format"
 import type { Job, JobStage, JobStatus, Program } from "@/lib/types"
 
@@ -43,7 +40,6 @@ type QueueBoardProps = {
   programs: Program[]
   jobs: Job[]
   loading: boolean
-  onChanged: () => void | Promise<void>
 }
 
 function rowKey(programId: number, domain: string): string {
@@ -234,25 +230,6 @@ function StageStatusChip({ summary }: { summary: StageSummary }) {
   )
 }
 
-async function mapWithConcurrency<T>(
-  items: T[],
-  limit: number,
-  worker: (item: T) => Promise<void>
-): Promise<void> {
-  let next = 0
-  const runners = Array.from(
-    { length: Math.min(limit, items.length) },
-    async () => {
-      while (next < items.length) {
-        const index = next
-        next += 1
-        await worker(items[index])
-      }
-    }
-  )
-  await Promise.all(runners)
-}
-
 function SelectionCheckbox({
   checked,
   indeterminate = false,
@@ -297,15 +274,9 @@ export function QueueBoard({
   programs,
   jobs,
   loading,
-  onChanged,
 }: QueueBoardProps) {
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [filter, setFilter] = useState("")
-  const [busy, setBusy] = useState(false)
-  const [busyKey, setBusyKey] = useState<string | null>(null)
-  const [cancelling, setCancelling] = useState(false)
-  const [removingJobId, setRemovingJobId] = useState<number | null>(null)
-  const inFlight = useRef(false)
 
   const allRows = useMemo<QueueRow[]>(() => {
     return programs.flatMap((program) =>
@@ -494,318 +465,6 @@ export function QueueBoard({
     setSelected(new Set())
   }
 
-  async function removeJob(job: Job, stage: JobStage) {
-    if (removingJobId !== null || busy || cancelling) {
-      return
-    }
-
-    setRemovingJobId(job.id)
-    try {
-      await apiFetch<void>(`/jobs/${job.id}`, { method: "DELETE" })
-      toast.success(
-        `Removed pending ${STAGE_LABELS[stage]} job for ${job.domain}.`
-      )
-      await onChanged()
-    } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 409) {
-        toast.error(
-          `${job.domain}: the worker already started this job. Refreshing…`
-        )
-        await onChanged()
-      } else {
-        toast.error(`${job.domain}: ${errorMessage(cause)}`)
-      }
-    } finally {
-      setRemovingJobId(null)
-    }
-  }
-
-  async function cancelSelected() {
-    if (inFlight.current || busy || cancelling) {
-      return
-    }
-
-    const pending: { job: Job; stage: JobStage }[] = []
-    for (const row of selectedRows) {
-      for (const stage of enabledStagesFor(row.program)) {
-        const job = activeJobFor(jobs, row.program.id, row.domain, stage)
-        if (job?.status === "pending") {
-          pending.push({ job, stage })
-        }
-      }
-    }
-
-    if (pending.length === 0) {
-      return
-    }
-
-    inFlight.current = true
-    setCancelling(true)
-
-    let removed = 0
-    let failed = 0
-    const errors: string[] = []
-
-    await mapWithConcurrency(pending, 5, async ({ job, stage }) => {
-      try {
-        await apiFetch<void>(`/jobs/${job.id}`, { method: "DELETE" })
-        removed += 1
-      } catch (cause) {
-        failed += 1
-        if (cause instanceof ApiError && cause.status === 409) {
-          errors.push(`${job.domain} (${STAGE_LABELS[stage]}): already started`)
-        } else {
-          errors.push(
-            `${job.domain} (${STAGE_LABELS[stage]}): ${errorMessage(cause)}`
-          )
-        }
-      }
-    })
-
-    const parts: string[] = []
-    if (removed > 0) {
-      parts.push(`Cancelled ${removed} job${removed === 1 ? "" : "s"}.`)
-    }
-    if (failed > 0) {
-      parts.push(`${failed} could not be cancelled.`)
-    }
-    if (errors.length > 0) {
-      parts.push(errors.slice(0, 2).join(" "))
-    }
-    const message =
-      parts.length > 0 ? parts.join(" ") : "Nothing to cancel."
-    if (failed > 0) {
-      toast.error(message)
-    } else {
-      toast.success(message)
-    }
-
-    try {
-      await onChanged()
-    } finally {
-      inFlight.current = false
-      setCancelling(false)
-    }
-  }
-
-  async function queueRows(
-    rows: QueueRow[],
-    pickStages: (row: QueueRow) => JobStage[],
-    token: string | null
-  ) {
-    if (inFlight.current) {
-      return
-    }
-
-    const planned = rows
-      .map((row) => ({ row, stages: pickStages(row) }))
-      .filter((item) => item.stages.length > 0)
-
-    if (planned.length === 0) {
-      return
-    }
-
-    inFlight.current = true
-    setBusy(true)
-    setBusyKey(token)
-
-    let queued = 0
-    let skipped = 0
-    let failed = 0
-    const errors: string[] = []
-    const warnings: string[] = []
-    const completedKeys: string[] = []
-
-    await mapWithConcurrency(planned, 5, async ({ row, stages }) => {
-      let rowQueued = 0
-      let rowSkipped = 0
-      let rowFailed = 0
-
-      // Discovery must be inserted before DNS so the worker claims it
-      // first and DNS sees the hosts discovered by this pair.
-      for (const stage of stages) {
-        if (activeJobFor(jobs, row.program.id, row.domain, stage)) {
-          skipped += 1
-          rowSkipped += 1
-          continue
-        }
-
-        try {
-          const job = await apiFetch<Job>("/jobs", {
-            method: "POST",
-            body: JSON.stringify({
-              program_id: row.program.id,
-              domain: row.domain,
-              stage,
-            }),
-          })
-          if (job.warning) {
-            warnings.push(`${row.domain}: ${job.warning}`)
-          }
-          queued += 1
-          rowQueued += 1
-        } catch (cause) {
-          if (cause instanceof ApiError && cause.status === 409) {
-            skipped += 1
-            rowSkipped += 1
-            continue
-          }
-          failed += 1
-          rowFailed += 1
-          errors.push(
-            `${row.domain} (${STAGE_LABELS[stage]}): ${errorMessage(cause)}`
-          )
-          break
-        }
-      }
-
-      if (rowFailed === 0 && (rowQueued > 0 || rowSkipped > 0)) {
-        completedKeys.push(row.key)
-      }
-    })
-
-    setSelected((current) => {
-      const next = new Set(current)
-      for (const key of completedKeys) {
-        next.delete(key)
-      }
-      return next
-    })
-
-    const parts: string[] = []
-    if (queued > 0) {
-      parts.push(`Queued ${queued} job${queued === 1 ? "" : "s"}.`)
-    }
-    if (skipped > 0) {
-      parts.push(`${skipped} already queued, skipped.`)
-    }
-    if (failed > 0) {
-      parts.push(`${failed} failed.`)
-    }
-    if (errors.length > 0) {
-      parts.push(errors.slice(0, 2).join(" "))
-    }
-    const message =
-      parts.length > 0 ? parts.join(" ") : "No jobs were queued."
-    if (failed > 0) {
-      toast.error(message)
-    } else {
-      toast.success(message)
-    }
-    if (warnings.length > 0) {
-      toast.warning(warnings.slice(0, 2).join(" "))
-    }
-
-    try {
-      await onChanged()
-    } finally {
-      inFlight.current = false
-      setBusy(false)
-      setBusyKey(null)
-    }
-  }
-
-  // "All" sends one chained request per domain: the API stores the first
-  // enabled stage as the job and queues each following stage only when the
-  // previous one completes successfully. Domains with any active job are
-  // skipped (the API also rejects them with 409).
-  async function queueChainedRows(rows: QueueRow[]) {
-    if (inFlight.current) {
-      return
-    }
-
-    const planned = rows
-      .map((row) => ({ row, stages: enabledStagesFor(row.program) }))
-      .filter((item) => item.stages.length > 0)
-
-    if (planned.length === 0) {
-      return
-    }
-
-    inFlight.current = true
-    setBusy(true)
-    setBusyKey(null)
-
-    let queued = 0
-    let skipped = 0
-    let failed = 0
-    const errors: string[] = []
-    const warnings: string[] = []
-    const completedKeys: string[] = []
-
-    await mapWithConcurrency(planned, 5, async ({ row, stages }) => {
-      if (hasActiveJobForDomain(row.program.id, row.domain)) {
-        skipped += 1
-        warnings.push(`${row.domain}: already has an active job, skipped.`)
-        return
-      }
-
-      try {
-        const job = await apiFetch<Job>("/jobs", {
-          method: "POST",
-          body: JSON.stringify({
-            program_id: row.program.id,
-            domain: row.domain,
-            stages,
-          }),
-        })
-        if (job.warning) {
-          warnings.push(`${row.domain}: ${job.warning}`)
-        }
-        queued += 1
-        completedKeys.push(row.key)
-      } catch (cause) {
-        if (cause instanceof ApiError && cause.status === 409) {
-          skipped += 1
-          warnings.push(`${row.domain}: already has an active job, skipped.`)
-        } else {
-          failed += 1
-          errors.push(`${row.domain}: ${errorMessage(cause)}`)
-        }
-      }
-    })
-
-    setSelected((current) => {
-      const next = new Set(current)
-      for (const key of completedKeys) {
-        next.delete(key)
-      }
-      return next
-    })
-
-    const parts: string[] = []
-    if (queued > 0) {
-      parts.push(`Queued ${queued} chained run${queued === 1 ? "" : "s"}.`)
-    }
-    if (skipped > 0) {
-      parts.push(`${skipped} skipped (active job).`)
-    }
-    if (failed > 0) {
-      parts.push(`${failed} failed.`)
-    }
-    if (errors.length > 0) {
-      parts.push(errors.slice(0, 2).join(" "))
-    }
-    const message =
-      parts.length > 0 ? parts.join(" ") : "No chained runs were queued."
-    if (failed > 0) {
-      toast.error(message)
-    } else {
-      toast.success(message)
-    }
-    if (warnings.length > 0) {
-      toast.warning(warnings.slice(0, 2).join(" "))
-    }
-
-    try {
-      await onChanged()
-    } finally {
-      inFlight.current = false
-      setBusy(false)
-      setBusyKey(null)
-    }
-  }
-
   return (
     <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
       <div className="space-y-4">
@@ -825,7 +484,7 @@ export function QueueBoard({
             variant="outline"
             size="sm"
             onClick={selectAllVisible}
-            disabled={selectableVisible.length === 0 || busy}
+            disabled={selectableVisible.length === 0}
           >
             Select all scope ({selectableVisible.length})
           </Button>
@@ -833,7 +492,7 @@ export function QueueBoard({
             variant="outline"
             size="sm"
             onClick={selectNeverScanned}
-            disabled={neverScannedVisible.length === 0 || busy}
+            disabled={neverScannedVisible.length === 0}
           >
             Select never scanned ({neverScannedVisible.length})
           </Button>
@@ -876,7 +535,7 @@ export function QueueBoard({
                           event.target.checked
                         )
                       }
-                      disabled={selectableDomains.length === 0 || busy}
+                      disabled={selectableDomains.length === 0}
                       label={`Select all ${program.name} domains`}
                     />
                     <Link
@@ -907,12 +566,12 @@ export function QueueBoard({
                       <div
                         key={key}
                         onClick={() => {
-                          if (!canSelect || busy) return
+                          if (!canSelect) return
                           toggleRow(key, !isSelected)
                         }}
                         className={cn(
                           "grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 border-t px-4 py-2.5 transition-colors hover:bg-muted/20 md:min-h-[56px] md:grid-cols-[auto_minmax(0,1fr)_minmax(0,1.4fr)_7rem] md:items-center md:gap-4 md:py-2",
-                          canSelect && !busy ? "cursor-pointer" : "cursor-default",
+                          canSelect ? "cursor-pointer" : "cursor-default",
                           isSelected &&
                             "bg-primary/5 hover:bg-primary/10"
                         )}
@@ -922,7 +581,7 @@ export function QueueBoard({
                           onChange={(event) =>
                             toggleRow(key, event.target.checked)
                           }
-                          disabled={!canSelect || busy}
+                          disabled={!canSelect}
                           label={`Select ${domain}`}
                           className="row-span-2 mt-0.5 md:row-span-1 md:mt-0"
                         />
@@ -1000,6 +659,10 @@ export function QueueBoard({
             successfully. Domains with a job already running or queued are
             skipped.
           </p>
+          <p className="text-xs text-muted-foreground">
+            This is a read-only mockup. Queueing and cancelling jobs is
+            disabled.
+          </p>
         </div>
 
         <div className="space-y-2">
@@ -1036,7 +699,6 @@ export function QueueBoard({
                       </span>
                     ) : (
                       enabledStagesFor(row.program).map((stage) => {
-                        const stageKey = `${row.key}:${stage}`
                         const job = activeJobFor(
                           jobs,
                           row.program.id,
@@ -1067,18 +729,11 @@ export function QueueBoard({
                               size="xs"
                               variant="outline"
                               className="border-dashed text-muted-foreground hover:border-destructive hover:text-destructive"
-                              onClick={() => void removeJob(job, stage)}
-                              disabled={
-                                removingJobId !== null || busy || cancelling
-                              }
-                              title={`Cancel queued ${STAGE_LABELS[stage]} job`}
+                              disabled
+                              title="Cancelling queued jobs is disabled in the mockup demo"
                               aria-label={`Cancel queued ${STAGE_LABELS[stage]} job for ${row.domain}`}
                             >
-                              {removingJobId === job.id ? (
-                                <Spinner className="size-3" />
-                              ) : (
-                                <XIcon className="size-3" />
-                              )}
+                              <XIcon className="size-3" />
                               {STAGE_SHORT_LABELS[stage]}
                             </Button>
                           )
@@ -1089,20 +744,10 @@ export function QueueBoard({
                             key={stage}
                             size="xs"
                             variant="outline"
-                            onClick={() =>
-                              void queueRows(
-                                [row],
-                                () => [stage],
-                                stageKey
-                              )
-                            }
-                            disabled={busy || cancelling}
-                            title={`Queue ${STAGE_LABELS[stage]} job`}
+                            disabled
+                            title={`Queueing jobs is disabled in the mockup demo`}
                             aria-label={`Queue ${STAGE_LABELS[stage]} job for ${row.domain}`}
                           >
-                            {busyKey === stageKey ? (
-                              <Spinner className="size-3" />
-                            ) : null}
                             {STAGE_SHORT_LABELS[stage]}
                           </Button>
                         )
@@ -1119,14 +764,11 @@ export function QueueBoard({
           <Button
             className="w-full"
             size="lg"
-            onClick={() => void queueChainedRows(selectedRows)}
-            disabled={busy || cancelling || chainReadyCount === 0}
-            title="Run all enabled stages in order: Discovery, then DNS, then Ports (authorized programs only), then HTTP"
+            disabled
+            title="Queueing jobs is disabled in the mockup demo"
           >
-            {busy && busyKey === null ? <Spinner /> : null}
-            {busy && busyKey === null
-              ? "Queueing…"
-              : `All stages (chained)${chainReadyCount > 0 ? ` (${chainReadyCount})` : ""}`}
+            All stages (chained)
+            {chainReadyCount > 0 ? ` (${chainReadyCount})` : ""}
           </Button>
           <div className="grid grid-cols-3 gap-2">
             {knownStages.map((stage) => {
@@ -1137,18 +779,8 @@ export function QueueBoard({
                   variant="outline"
                   size="lg"
                   className="px-2 text-xs"
-                  onClick={() =>
-                    void queueRows(
-                      selectedRows,
-                      (row) =>
-                        readyStagesFor(row.program, jobs, row.domain).filter(
-                          (candidate) => candidate === stage
-                        ),
-                      null
-                    )
-                  }
-                  disabled={busy || cancelling || count === 0}
-                  title={`Queue only ${STAGE_LABELS[stage]} for the selected domains`}
+                  disabled
+                  title={`Queueing jobs is disabled in the mockup demo`}
                 >
                   {STAGE_LABELS[stage]} ({count})
                 </Button>
@@ -1165,21 +797,17 @@ export function QueueBoard({
             className="w-full"
             size="lg"
             variant="destructive"
-            onClick={() => void cancelSelected()}
-            disabled={busy || cancelling || pendingSelected === 0}
+            disabled
+            title="Cancelling jobs is disabled in the mockup demo"
           >
-            {cancelling ? <Spinner /> : null}
-            {cancelling
-              ? "Cancelling…"
-              : `Cancel selected${
-                  pendingSelected > 0 ? ` (${pendingSelected})` : ""
-                }`}
+            Cancel selected
+            {pendingSelected > 0 ? ` (${pendingSelected})` : ""}
           </Button>
           <Button
             className="w-full"
             variant="ghost"
             onClick={clearSelection}
-            disabled={selected.size === 0 || busy || cancelling}
+            disabled={selected.size === 0}
           >
             Clear selection
           </Button>

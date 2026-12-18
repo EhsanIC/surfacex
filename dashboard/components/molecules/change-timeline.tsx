@@ -135,6 +135,7 @@ type ChangeTimelineProps = {
   unackedCount: number
   onAcknowledge?: () => void
   acknowledging?: boolean
+  acknowledgeDisabled?: boolean
 }
 
 export function ChangeTimeline({
@@ -144,6 +145,7 @@ export function ChangeTimeline({
   unackedCount,
   onAcknowledge,
   acknowledging = false,
+  acknowledgeDisabled = false,
 }: ChangeTimelineProps) {
   if (loading && items.length === 0) {
     return (
@@ -197,8 +199,11 @@ export function ChangeTimeline({
         <Button
           variant="outline"
           size="sm"
-          onClick={onAcknowledge}
-          disabled={acknowledging}
+          onClick={acknowledgeDisabled ? undefined : onAcknowledge}
+          disabled={acknowledging || acknowledgeDisabled}
+          title={
+            acknowledgeDisabled ? "Disabled in the mockup demo" : undefined
+          }
         >
           Mark {unackedCount} shown change{unackedCount === 1 ? "" : "s"} read
         </Button>

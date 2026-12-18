@@ -443,12 +443,6 @@ export default function DataPage() {
         canNext={canNext}
         onPrevious={selectPrevious}
         onNext={selectNext}
-        onChangesAcknowledged={() => {
-          void reload(true)
-          void reloadServices(true)
-          void reloadCounts()
-          void reloadNewCounts()
-        }}
       />
     </div>
   )

@@ -48,7 +48,6 @@ export default function QueuePage() {
         programs={programs}
         jobs={jobs}
         loading={programsLoading || jobsLoading}
-        onChanged={refresh}
       />
     </div>
   )

@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react"
 import Image from "next/image"
+import Link from "next/link"
 
 import { LandingContainer } from "@/components/molecules/landing-section"
 import { landingLinks, landingNav } from "@/lib/landing-content"
@@ -111,9 +112,9 @@ export function LandingHero() {
             Automated recon that watches your targets and shows what changed
           </p>
           <div className="mb-12 flex w-full flex-wrap justify-center gap-3.5">
-            <a href="#features" className={primaryBtnClass}>
+            <Link href="/data" className={primaryBtnClass}>
               Watch demo
-            </a>
+            </Link>
             <a
               href={landingLinks.github}
               target="_blank"

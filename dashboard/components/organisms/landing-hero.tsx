@@ -2,7 +2,7 @@ import type { CSSProperties } from "react"
 import Image from "next/image"
 
 import { LandingContainer } from "@/components/molecules/landing-section"
-import { landingLinks } from "@/lib/landing-content"
+import { landingLinks, landingNav } from "@/lib/landing-content"
 
 const focusClass =
   "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF5F1F]"
@@ -36,7 +36,7 @@ const termPorts: Array<{ label: string; value: string; plain?: boolean }> = [
 
 export function LandingHero() {
   return (
-    <header id="top" className="relative">
+    <header className="relative">
       {/* Hero image layer: 900px tall, 60% 40% cover, dissolving into the
           page via the two gradients. Sits below the particle field. */}
       <div aria-hidden className="absolute inset-x-0 top-0 z-0 h-[900px]">
@@ -72,10 +72,15 @@ export function LandingHero() {
               </span>
             </a>
             <div className="hidden items-center gap-8 text-sm text-[#c4c4c4] md:flex">
-              <a href="#demo" className={`inline-flex min-h-11 items-center hover:text-[#fafafa] ${focusClass}`}>Demo</a>
-              <a href="#safety" className={`inline-flex min-h-11 items-center hover:text-[#fafafa] ${focusClass}`}>Safety</a>
-              <a href="#how" className={`inline-flex min-h-11 items-center hover:text-[#fafafa] ${focusClass}`}>How it works</a>
-              <a href="#roadmap" className={`inline-flex min-h-11 items-center hover:text-[#fafafa] ${focusClass}`}>Roadmap</a>
+              {landingNav.map((item) => (
+                <a
+                  key={item.href}
+                  href={item.href}
+                  className={`inline-flex min-h-11 items-center hover:text-[#fafafa] ${focusClass}`}
+                >
+                  {item.label}
+                </a>
+              ))}
             </div>
             <a
               href={landingLinks.github}
@@ -106,7 +111,7 @@ export function LandingHero() {
             Automated recon that watches your targets and shows what changed
           </p>
           <div className="mb-12 flex w-full flex-wrap justify-center gap-3.5">
-            <a href="#demo" className={primaryBtnClass}>
+            <a href="#features" className={primaryBtnClass}>
               Watch demo
             </a>
             <a

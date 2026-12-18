@@ -5,3 +5,11 @@
 export const landingLinks = {
   github: "https://github.com/EhsanIC/surfacex",
 } as const
+
+// Landing navbar items mapped to the existing landing page sections
+// (LandingAbout, LandingSafety, LandingHow).
+export const landingNav = [
+  { label: "Features", href: "#features" },
+  { label: "Safety", href: "#safety" },
+  { label: "How it works", href: "#how" },
+] as const

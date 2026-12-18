@@ -14,7 +14,7 @@ export function LandingTemplate() {
   return (
     <div
       id="top"
-      className="relative min-h-svh overflow-x-clip bg-[#030303] text-[#fafafa] antialiased selection:bg-[#FF5F1F]/30 selection:text-[#fafafa]"
+      className="relative min-h-svh scroll-smooth overflow-x-clip bg-[#030303] text-[#fafafa] antialiased selection:bg-[#FF5F1F]/30 selection:text-[#fafafa] motion-reduce:scroll-auto"
     >
       <ParticleField />
       <LandingReveal />

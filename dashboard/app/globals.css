@@ -87,38 +87,41 @@
   --sidebar-ring: oklch(0.708 0 0);
 }
 
+/* Dashboard dark theme uses the landing page palette: near-black surfaces,
+   off-white text, muted grays, hairline #232323 borders and the #FF5F1F
+   orange accent. Only colors change; layout and component design stay. */
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.444 0.177 26.899);
-  --primary-foreground: oklch(0.971 0.013 17.38);
-  --secondary: oklch(0.274 0.006 286.033);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.905 0.182 98.111);
-  --chart-2: oklch(0.795 0.184 86.047);
-  --chart-3: oklch(0.681 0.162 75.834);
-  --chart-4: oklch(0.554 0.135 66.442);
-  --chart-5: oklch(0.476 0.114 61.907);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.637 0.237 25.331);
-  --sidebar-primary-foreground: oklch(0.971 0.013 17.38);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --background: #030303;
+  --foreground: #fafafa;
+  --card: #0a0a0a;
+  --card-foreground: #fafafa;
+  --popover: #0a0a0a;
+  --popover-foreground: #fafafa;
+  --primary: #ff5f1f;
+  --primary-foreground: #000000;
+  --secondary: #141414;
+  --secondary-foreground: #fafafa;
+  --muted: #141414;
+  --muted-foreground: #a3a3a3;
+  --accent: #1c1c1c;
+  --accent-foreground: #fafafa;
+  --destructive: #ff5f57;
+  --border: #232323;
+  --input: #2a2a2a;
+  --ring: #ff5f1f;
+  --chart-1: #ff5f1f;
+  --chart-2: #ff8a50;
+  --chart-3: #ffb36b;
+  --chart-4: #ffd0a8;
+  --chart-5: #8a8a8a;
+  --sidebar: #050505;
+  --sidebar-foreground: #fafafa;
+  --sidebar-primary: #ff5f1f;
+  --sidebar-primary-foreground: #000000;
+  --sidebar-accent: rgba(255, 95, 31, 0.12);
+  --sidebar-accent-foreground: #ff5f1f;
+  --sidebar-border: #232323;
+  --sidebar-ring: #ff5f1f;
 }
 
 @layer base {
@@ -753,16 +756,19 @@
   }
 }
 
-/* Footer: layout/size classes ported exactly from
-   design/SurfaceX Landing Page - Mobile.html (.foot* rules). */
+/* Footer: restored from the 3828dbe portfolio design
+   (design/SurfaceX Landing Page - SurfaceX portfolio page (2).html,
+   .sx-foot* rules): photo background card with Product/Developers columns. */
 .footwrap {
-  padding-bottom: clamp(56px, 8vw, 96px);
+  padding-top: 128px;
+  padding-bottom: 96px;
 }
 .foot-container {
   width: 100%;
   max-width: 1200px;
   margin-inline: auto;
-  padding-inline: clamp(20px, 5vw, 64px);
+  padding-inline: 0;
+  box-sizing: border-box;
 }
 .foot {
   position: relative;
@@ -770,7 +776,8 @@
   border: 1px solid #232323;
   border-radius: 28px;
   background: #050505 url("/landing/footer.jpg") 50% 62% / cover no-repeat;
-  padding: clamp(40px, 6vw, 56px) clamp(22px, 5vw, 48px) 30px;
+  padding: 56px 48px 34px;
+  box-sizing: border-box;
 }
 .foot-shade {
   position: absolute;
@@ -786,8 +793,8 @@
 }
 .foot-cols {
   display: grid;
-  grid-template-columns: 2fr 1fr;
-  gap: 36px 40px;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 40px;
 }
 .foot-logo {
   display: flex;
@@ -795,6 +802,7 @@
   gap: 12px;
   font-size: 20px;
   font-weight: 600;
+  color: #fafafa;
 }
 .foot-mark {
   display: inline-block;
@@ -814,7 +822,7 @@
 .foot-social {
   display: flex;
   gap: 18px;
-  margin-top: 18px;
+  margin-top: 22px;
 }
 .foot-social a {
   display: inline-flex;
@@ -843,6 +851,7 @@
   margin: 0 0 5px;
   font-size: 14px;
   font-weight: 600;
+  color: #fafafa;
 }
 .foot-col a {
   font-size: 14.5px;
@@ -852,38 +861,31 @@
 .foot-col a:hover {
   color: #ff5f1f;
 }
-.foot-word {
-  margin-top: 48px;
-  font-family: var(--font-orbitron), sans-serif;
-  font-size: clamp(44px, 9vw, 104px);
-  line-height: 1;
-  letter-spacing: 0.02em;
-  text-align: center;
-  white-space: nowrap;
-  color: transparent;
-  -webkit-text-stroke: 1px rgba(255, 255, 255, 0.22);
-  user-select: none;
-}
 .foot-base {
   display: flex;
   justify-content: space-between;
-  gap: 10px 32px;
+  gap: 16px 32px;
   flex-wrap: wrap;
+  margin-top: 48px;
   padding-top: 24px;
   border-top: 1px solid rgba(255, 255, 255, 0.16);
   font-size: 13px;
   color: #a3a3a3;
 }
 @media (max-width: 860px) {
+  .foot {
+    padding: 48px 28px 30px;
+  }
   .foot-cols {
     grid-template-columns: 1fr 1fr;
   }
   .foot-brand {
     grid-column: 1 / -1;
   }
-}
-@media (max-width: 560px) {
-  .foot {
-    border-radius: 20px;
+  .foot-container {
+    padding-inline: 24px;
+  }
+  .footwrap {
+    padding-top: 80px;
   }
 }

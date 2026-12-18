@@ -3,14 +3,12 @@ import { landingLinks } from "@/lib/landing-content"
 const focusClass =
   "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#FF5F1F]"
 
-// Footer card layout/size classes (.foot*) come from the mobile design
-// file — see globals.css. Structure mirrors its markup exactly.
+// Footer card restored from design/SurfaceX Landing Page - SurfaceX portfolio
+// page (2).html at commit 3828dbe (photo background, Product/Developers
+// columns). Brand icon uses the current radar mark.
 export function LandingFooter() {
   return (
-    <footer
-      id="roadmap"
-      className="footwrap relative z-10 scroll-mt-10 pt-[clamp(72px,9vw,128px)]"
-    >
+    <footer className="footwrap relative z-10">
       <div className="foot-container">
         <div className="foot" data-reveal>
           <div className="foot-shade" aria-hidden="true" />
@@ -35,8 +33,14 @@ export function LandingFooter() {
                   </a>
                 </div>
               </div>
-              <nav className="foot-col" aria-label="Links">
-                <h3>Links</h3>
+              <nav className="foot-col" aria-label="Product">
+                <h3>Product</h3>
+                <a href="#features" className={focusClass}>
+                  Features
+                </a>
+                <a href="#safety" className={focusClass}>
+                  Safety
+                </a>
                 <a
                   href={landingLinks.github}
                   target="_blank"
@@ -45,19 +49,34 @@ export function LandingFooter() {
                 >
                   GitHub
                 </a>
-                <a href="#demo" className={focusClass}>
-                  Demo
+              </nav>
+              <nav className="foot-col" aria-label="Developers">
+                <h3>Developers</h3>
+                <a
+                  href={`${landingLinks.github}/blob/main/README.md`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={focusClass}
+                >
+                  Documentation
                 </a>
-                <a href="#" className={focusClass}>
-                  Portfolio
+                <a
+                  href={`${landingLinks.github}/blob/main/ARCHITECTURE.md`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={focusClass}
+                >
+                  Architecture
                 </a>
-                <a href="#" className={focusClass}>
-                  Other website
+                <a
+                  href={`${landingLinks.github}/blob/main/worker/WORKER.md`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={focusClass}
+                >
+                  Worker guide
                 </a>
               </nav>
-            </div>
-            <div className="foot-word" aria-hidden="true">
-              SurfaceX
             </div>
             <div className="foot-base">
               <span>© 2026 SurfaceX. All rights reserved.</span>

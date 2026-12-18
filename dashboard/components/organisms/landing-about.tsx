@@ -19,7 +19,7 @@ const txtBodyClass =
 
 export function LandingAbout() {
   return (
-    <section id="demo" className="relative z-10 scroll-mt-10 pt-[clamp(72px,9vw,128px)]">
+    <section id="features" className="relative z-10 scroll-mt-10 pt-[clamp(72px,9vw,128px)]">
       <LandingContainer>
         <div data-reveal className="mx-auto mb-11 max-w-[680px] text-center">
           <h2 className="m-0 mb-3.5 text-[clamp(27px,4.5vw,38px)] leading-[1.15] font-medium text-[#fafafa]">

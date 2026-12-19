@@ -14,7 +14,7 @@ import { useEffect, useRef } from "react"
 // `three` package being present in node_modules.
 
 const PARTICLE_COUNT = 12000
-const PARTICLE_SIZE = 1.5
+const PARTICLE_SIZE = 3
 const SPREAD = 2500
 const CAMERA_Z_START = 600
 const CAMERA_Z_END = 150

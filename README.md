@@ -1,138 +1,178 @@
 # SurfaceX
 
-**A low-risk attack surface scanner for authorized security programs.**
+**Low-risk attack surface monitoring for authorized security programs.**
 
-SurfaceX discovers and tracks the external footprint of a target: subdomains, DNS records, live web services, open ports, and known vulnerabilities. It is built around safety by default. Scans stay inside a defined scope, run slowly, and touch the target as little as possible.
+[![Demo](https://img.shields.io/badge/demo-live-brightgreen)](https://surfacex-alpha.vercel.app/)
+[![Status](https://img.shields.io/badge/status-active%20development-blue)]()
+[![License](https://img.shields.io/badge/license-TBD-lightgrey)]()
 
-> **Status:** in active development. The core architecture is defined and the first version is being built.
+SurfaceX discovers and tracks the external footprint of a target — subdomains, DNS records, live services, TLS certificates, open ports, and changes over time — while staying inside scope and keeping impact as low as possible.
+
+> Scans stay scoped. Stages are opt-in. Results are tracked over time.
+
+**Live demo:** [surfacex-alpha.vercel.app](https://surfacex-alpha.vercel.app/)
+
+---
 
 ## Why SurfaceX
 
-Most recon tooling is a pile of fast, noisy scripts. SurfaceX is meant to be the opposite: a small, controlled system that keeps results organized over time and respects the limits of each program.
+Most recon tools are fast and noisy. SurfaceX is the opposite: controlled, auditable, and built for programs that care about scope and impact.
 
-- **Scope first.** Every result is checked against the program's scope. Nothing outside it is stored or scanned.
-- **Low impact.** Active stages use low request rates, short timeouts, and a minimal port list (80 and 443 by default).
-- **Opt-in stages.** Passive stages run by default. HTTP probing, port checks, and vulnerability checks are turned on deliberately, per program.
-- **Change tracking.** See what is new since the last scan, not just a long list of everything.
-- **Auditable.** Every scan records who started it, on what target, with which stages, and when.
+| Principle | What it means |
+| --- | --- |
+| **Scope first** | Every result is checked against the program scope. Nothing outside it is stored or scanned. |
+| **Low impact** | Slow rates, short timeouts, minimal ports by default. |
+| **Opt-in stages** | Passive by default; active stages require explicit approval. |
+| **Change tracking** | Focus on what's new since the last scan, not a long list of everything. |
+| **Auditable** | Every scan records who started it, on what target, with which stages, and when. |
+
+---
 
 ## Features
 
-| Stage | What it does | Touches the target |
+| Stage | Description | Touches target? |
 | --- | --- | --- |
-| Subdomains | Passive discovery with subdomain.center, Anubis, HackerTarget, Cert Spotter, Wayback, subfinder, crt.sh, and optional Chaos/VirusTotal | No, third-party sources only |
-| DNS | Resolves A/AAAA/CNAME with `dnsx` as a separate queued job | DNS servers only |
-| HTTP probing | Status, title, technology, TLS certificate (-tls-grab) | Yes, rate limited |
-| Ports | `naabu` connect scan of unique resolved IPs at a per-program profile (top-100 most common ports by default; top-1000 or full range by explicit choice); CDN IPs only ever record 80/443 | Yes — opt-in twice over: per-program authorization plus the worker's `PORTS_ENABLED` |
-| Vulnerabilities | Nuclei with safe templates | Yes, opt-in, flagged for manual review |
+| **Subdomains** | Passive discovery via subdomain.center, Anubis, HackerTarget, Cert Spotter, Wayback, subfinder, crt.sh, and optional Chaos/VirusTotal | No, third-party sources only |
+| **DNS** | A/AAAA/CNAME resolution with `dnsx` | DNS servers only |
+| **HTTP probing** | Status, title, technology, favicon, headers, final URL, and TLS certificates (`httpx`) | Yes — rate-limited on ports 80/443 |
+| **Ports** | `naabu` connect scan of resolved IPs (top-100 default; top-1000 or full range by explicit choice; CDN IPs limited to 80/443) | Yes — double opt-in (per-program authorization + worker `PORTS_ENABLED`) |
 
-The original Guard pipeline was passive subdomain enumeration, DNS resolution
-with `shuffledns` + `dnsx`, an HTTP probe on port 443 with `httpx`, and Nuclei
-against the stored URLs. It did not scan ports. See
-[`ARCHITECTURE.md`](ARCHITECTURE.md#guard-reference-baseline) for the stored
-fields, caveats, and [extra post-MVP
-stages](ARCHITECTURE.md#extra-stages-and-integrations-post-mvp).
+Additional capabilities:
 
-## How it works
+- Shodan-style search (`tech:`, `port:`, `status:`, `title:`, `domain:`, `new:7d`, `cdn:false`, …)
+- CSV export
+- TLS certificate tracking + in-scope SAN feedback
+- Change events with a quiet first-run baseline
 
-SurfaceX has three parts that talk only through an HTTP API:
+> **Planned:** opt-in vulnerability checks (Nuclei with safe templates) are on the roadmap and not collected yet. See [`ROADMAP.md`](ROADMAP.md).
 
-```
- ┌────────────┐      ┌────────────┐      ┌────────────┐
- │ Dashboard  │ ───▶ │    API     │ ◀─── │   Worker   │
- │  Next.js   │      │  FastAPI   │      │   Python   │
- └────────────┘      └─────┬──────┘      └────────────┘
-                           │
-                     ┌─────▼──────┐
-                     │  Postgres  │
-                     └────────────┘
-```
+---
 
-- **Dashboard** shows programs, scan jobs, and results, and creates new jobs.
-- **API** is the single source of truth. It handles auth, validation, scope checks, deduplication, and storage.
-- **Worker** runs the scans on a machine you control. It polls the API for jobs and sends results back over outbound HTTPS, so it needs no open ports and never holds database credentials.
-
-Because the parts only share the API contract, each one can be hosted, replaced, or rewritten on its own. The worker could move from Python to Go without touching the rest.
-
-## Tech stack
-
-- **Dashboard:** Next.js, TypeScript, Tailwind CSS, shadcn/ui
-- **API:** FastAPI (Python)
-- **Database:** PostgreSQL, with `JSONB` for raw tool output
-- **Worker:** Python (plain HTTP client), with a pluggable source registry and sequential source runner
-
-## Project structure
+## Architecture
 
 ```
-surfacex/
-  api/          # FastAPI backend
-  worker/       # Scanner worker
-  dashboard/    # Next.js frontend (atomic design + shadcn/ui)
+┌────────────┐      ┌────────────┐      ┌────────────┐
+│ Dashboard  │ ───▶ │    API     │ ◀─── │   Worker   │
+│  Next.js   │      │  FastAPI   │      │   Python   │
+└────────────┘      └─────┬──────┘      └────────────┘
+                          │
+                    ┌─────▼──────┐
+                    │  Postgres  │
+                    └────────────┘
 ```
 
-### Frontend conventions
+- **Dashboard** — programs, jobs, results, and search.
+- **API** — single source of truth: auth, validation, scope checks, deduplication, storage, and the job queue.
+- **Worker** — runs on *your* machine; polls the API over outbound HTTPS only (no open ports, no database credentials).
 
-The dashboard uses atomic design only: `components/atoms`, `molecules`,
-`organisms`, and `templates`; `app/` contains pages. shadcn/ui primitives are
-atoms. Do not create feature folders such as `components/programs/`. See
-[`ARCHITECTURE.md`](ARCHITECTURE.md#frontend-design-structure).
+The parts only talk through the API contract, so each can be hosted, replaced, or rewritten independently.
 
-## Getting started
+---
 
-Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), [Bun](https://bun.sh/) (or Node.js), and a PostgreSQL database (local or hosted).
+## Tech Stack
+
+| Layer | Stack |
+| --- | --- |
+| Dashboard | Next.js · TypeScript · Tailwind CSS · shadcn/ui |
+| API | FastAPI (Python 3.12) |
+| Database | PostgreSQL (+ `JSONB` for raw tool output) |
+| Worker | Python · ProjectDiscovery tools (`dnsx`, `httpx`, `naabu`, optional `subfinder`) |
+
+---
+
+## Quick Start
+
+**Requirements:** Python 3.12, [uv](https://docs.astral.sh/uv/), [Bun](https://bun.sh/) (or Node.js), and PostgreSQL (local or hosted).
 
 ```bash
-# API
+# 1. API
 cd api
 uv venv --python 3.12
 uv pip install -r requirements.txt
-# set DATABASE_URL and WORKER_TOKEN, then:
-uv run python db/migrate.py   # create/update the schema
+cp .env.example .env        # set DATABASE_URL and WORKER_TOKEN
+uv run python db/migrate.py # create/update the schema
 uv run uvicorn main:app --reload
 
-# Worker
+# 2. Worker
 cd worker
 uv venv --python 3.12
 uv pip install -r requirements.txt
-cp .env.example .env
-# set API_URL and WORKER_TOKEN (same token as the API), then:
-uv run main.py          # poll forever
-uv run main.py --once   # claim at most one job, then exit
+cp .env.example .env        # set API_URL and WORKER_TOKEN (same token as API)
+uv run main.py              # poll forever (or: uv run main.py --once)
 
-# Dashboard
+# 3. Dashboard
 cd dashboard
 bun install
-cp .env.example .env.local   # API_URL=http://localhost:8000
 bun run dev
 ```
 
-Open <http://localhost:3000>. The browser talks to the API through the
-dashboard's `/api/backend/*` rewrite, so the admin session cookie stays
-first-party.
+Open [http://localhost:3000](http://localhost:3000).
+
+> The dashboard currently runs self-contained on bundled demo data and needs no environment variables for local development. Full hosting and backend wiring (Render + Vercel + Neon + worker on your PC) is covered in [`DEPLOY.md`](DEPLOY.md).
+
+---
+
+## Project Structure
+
+```
+surfacex/
+├── api/                   # FastAPI backend
+├── worker/                # Scanner worker (sources + stages)
+├── dashboard/             # Next.js frontend (atomic design + shadcn/ui)
+├── design/                # Landing page design references
+├── ARCHITECTURE.md        # System design, stages, data model
+├── DEPLOY.md              # Production deployment guide
+├── ROADMAP.md             # Planned work
+├── docker-compose.yml     # Optional local Postgres
+└── render.yaml            # Render blueprint for the API
+```
+
+---
+
+## Safety Model
+
+- **Passive first** — subdomain sources never contact the target.
+- **Double opt-in for ports** — the program setting *and* the worker's `PORTS_ENABLED` flag must both be enabled.
+- **Scope enforced in the API** — out-of-scope results are dropped.
+- **Redirects stay on-host** — an off-host `Location` is recorded as the final URL but never requested, so a scan cannot leave scope through a redirect.
+- **Low-impact probing** — conservative rates and timeouts by default; HTTP probes ports 80/443 only.
+- **Worker is yours** — active scanning runs from a machine you control, never from CI, shared sandboxes, or the public demo.
+- **No secrets in the browser** — the browser never sees the worker token or database URL.
+
+---
+
+## Roadmap
+
+**Available now:** passive subdomain discovery, DNS resolution, HTTP probing with TLS info, port scanning, change tracking, search, and CSV export.
+
+**Planned:** opt-in vulnerability checks (Nuclei), DNS brute force with wildcard filtering, Telegram alerts, scheduled scans, and c99 import.
+
+See [`ROADMAP.md`](ROADMAP.md) and [`ARCHITECTURE.md`](ARCHITECTURE.md) for details.
+
+---
+
+## Documentation
+
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — system design, stage model, data flow, frontend conventions
+- [`DEPLOY.md`](DEPLOY.md) — Render + Vercel + Neon deployment, worker setup, security notes
+- [`ROADMAP.md`](ROADMAP.md) — order of work and planned stages
+
+<details>
+<summary><strong>Reference details</strong> (worker sources, stage behavior, search syntax, configuration)</summary>
 
 ### Worker sources
 
-The worker ships nine source modules. Run order is the order in
-`ENABLED_SOURCES`; crt.sh should stay last.
+The worker ships nine source modules. Run order is the order in `ENABLED_SOURCES`; crt.sh should stay last.
 
-- **Free, no key:** `subdomaincenter`, `anubis`, `hackertarget`,
-  `certspotter`, `wayback`, `crtsh`.
-- **Optional local binary:** `subfinder` (pinned v2.17.0; set `SUBFINDER_BIN`
-  or put it on `PATH`).
-- **Optional API keys:** `chaos` and `virustotal`. If a key is missing, that
-  source is skipped with a warning and recorded in `raw.skipped_sources`.
+- **Free, no key:** `subdomaincenter`, `anubis`, `hackertarget`, `certspotter`, `wayback`, `crtsh`.
+- **Optional local binary:** `subfinder` (pinned v2.17.0; set `SUBFINDER_BIN` or put it on `PATH`).
+- **Optional API keys:** `chaos` and `virustotal`. If a key is missing, that source is skipped with a warning and recorded in `raw.skipped_sources`.
 
-The code default is `crtsh` only. `.env.example` shows the full keyless list;
-enable it only after the worker tests pass and you have done one manual run.
-Subfinder is never enabled by default.
+The code default is `crtsh` only. `.env.example` shows the full keyless list; enable it only after the worker tests pass and you have done one manual run. Subfinder is never enabled by default.
 
 ### DNS resolution
 
-DNS is a separate job, never chained after discovery. Install `dnsx` (for
-example `go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest`) and keep
-`worker/resolvers.txt` fresh. Then queue a job with the **DNS resolution** stage
-from the dashboard's Queue page. The worker reads every stored hostname for the
-program domain and posts one entry per host.
+DNS is a separate job, never chained after discovery. Install `dnsx` (for example `go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest`) and keep `worker/resolvers.txt` fresh. Then queue a job with the **DNS resolution** stage from the dashboard's Queue page. The worker reads every stored hostname for the program domain and posts one entry per host.
 
 Three timestamps have distinct meanings:
 
@@ -140,86 +180,38 @@ Three timestamps have distinct meanings:
 - `last_resolved_at` only moves when DNS returns an answer.
 - `dns_checked_at` moves whenever DNS was asked, including a negative answer.
 
-A dnsx failure completes the job with an error on the DNS summary card and does
-not mark any host unresolved or change its existing answer. The worker also
-reports a per-host `dns_status` (`resolved` / `nxdomain` / `error`, from dnsx
-`-rcode noerror,nxdomain`): only an explicit NXDOMAIN flips a host to
-unresolved and records a change event, while timeouts and other inconclusive
-lookups keep the stored state. Older dnsx builds that drop NXDOMAIN JSON lines
-report those hosts as `error`.
+A dnsx failure completes the job with an error on the DNS summary card and does not mark any host unresolved or change its existing answer. The worker also reports a per-host `dns_status` (`resolved` / `nxdomain` / `error`, from dnsx `-rcode noerror,nxdomain`): only an explicit NXDOMAIN flips a host to unresolved and records a change event, while timeouts and other inconclusive lookups keep the stored state. Older dnsx builds that drop NXDOMAIN JSON lines report those hosts as `error`.
 
 ### HTTP probing
 
-HTTP is a separate job, never chained after DNS. Install ProjectDiscovery's
-`httpx` (for example
-`go install github.com/projectdiscovery/httpx/cmd/httpx@latest`) and make sure
-`HTTPX_BIN` points at it, not at Python's unrelated `httpx` package. The worker
-checks the version banner at startup and refuses a binary older than
-`HTTPX_MIN_VERSION`.
+HTTP is a separate job, never chained after DNS. Install ProjectDiscovery's `httpx` (for example `go install github.com/projectdiscovery/httpx/cmd/httpx@latest`) and make sure `HTTPX_BIN` points at it, not at Python's unrelated `httpx` package. The worker checks the version banner at startup and refuses a binary older than `HTTPX_MIN_VERSION`.
 
-Only hostnames that resolved within `HTTP_DNS_RECENCY_DAYS` are probed, on the
-ports in `HTTPX_PORTS` (80 and 443 by default). One row is stored per host+port:
+Only hostnames that resolved within `HTTP_DNS_RECENCY_DAYS` are probed, on the ports in `HTTPX_PORTS` (80 and 443 by default). One row is stored per host+port:
 
 - A host that does not answer is counted in `checked`, not stored as a service.
-- Redirects are followed only when they stay on the same host (`-fhr`), capped
-  by `HTTPX_MAX_REDIRECTS`. An off-host `Location` is recorded as the final URL
-  but is never requested, so a scan cannot leave its scope through a redirect.
-- A page that stops answering is marked stale after three completed runs that
-  actually probed it, and recovers when it answers again. Nothing is deleted.
-- Services that share a composite signature (status + title + size bucket +
-  favicon) across a meaningful share of one domain are flagged wildcard/parked.
-- A port-80 row whose final URL is the same host's other port is flagged as a
-  sibling redirect and dimmed in the dashboard.
+- Redirects are followed only when they stay on the same host (`-fhr`), capped by `HTTPX_MAX_REDIRECTS`. An off-host `Location` is recorded as the final URL but is never requested, so a scan cannot leave its scope through a redirect.
+- A page that stops answering is marked stale after three completed runs that actually probed it, and recovers when it answers again. Nothing is deleted.
+- Services that share a composite signature (status + title + size bucket + favicon) across a meaningful share of one domain are flagged wildcard/parked.
+- A port-80 row whose final URL is the same host's other port is flagged as a sibling redirect and dimmed in the dashboard.
 
-Set `HTTPX_ENABLED=false` to make HTTP jobs fail immediately with a clear
-message without probing anything. Queue jobs from the Queue page; a job queued
-before DNS has run completes with "run DNS first" instead of silent emptiness.
+Set `HTTPX_ENABLED=false` to make HTTP jobs fail immediately with a clear message without probing anything. Queue jobs from the Queue page; a job queued before DNS has run completes with "run DNS first" instead of silent emptiness.
 
-TLS certificates are grabbed during the same httpx run (`-tls-grab`, no extra
-requests) when both the worker's `HTTPX_TLS_GRAB` (default `true`) and the
-program's `tls_enabled` setting are on. The leaf cert's issuer, SANs,
-validity window and sha256 fingerprint are stored on the service; a renewal
-with the same names is not a change event, but a subject/SAN change is
-(`cert_changed`). In-scope SANs are fed back as new host candidates tagged
-with source `tls`. Screenshots and banner grabbing are not implemented.
+TLS certificates are grabbed during the same httpx run (`-tls-grab`, no extra requests) when both the worker's `HTTPX_TLS_GRAB` (default `true`) and the program's `tls_enabled` setting are on. The leaf cert's issuer, SANs, validity window and sha256 fingerprint are stored on the service; a renewal with the same names is not a change event, but a subject/SAN change is (`cert_changed`). In-scope SANs are fed back as new host candidates tagged with source `tls`. Screenshots and banner grabbing are not implemented.
 
 ### Port scanning
 
-Ports is the first clearly active stage and is opt-in twice over: a program
-must set `ports_authorized` (program settings; this also enables the stage),
-and the worker must run with `PORTS_ENABLED=true` (default `false`). While
-either gate is off, ports jobs complete with a message naming the blocker and
-nothing is scanned; in a chain, a blocked ports job does not stop HTTP.
+Ports is the first clearly active stage and is opt-in twice over: a program must set `ports_authorized` (program settings; this also enables the stage), and the worker must run with `PORTS_ENABLED=true` (default `false`). While either gate is off, ports jobs complete with a message naming the blocker and nothing is scanned; in a chain, a blocked ports job does not stop HTTP.
 
-Install ProjectDiscovery's `naabu` and point `NAABU_BIN` at it if needed. The
-worker scans each unique eligible IP once (connect scan by default —
-`NAABU_SCAN_TYPE=c`; SYN needs raw-socket privileges), at conservative
-rate/timeout/concurrency from env vars:
+Install ProjectDiscovery's `naabu` and point `NAABU_BIN` at it if needed. The worker scans each unique eligible IP once (connect scan by default — `NAABU_SCAN_TYPE=c`; SYN needs raw-socket privileges), at conservative rate/timeout/concurrency from env vars:
 
-- Eligibility is decided by the API: resolved in-scope IPs with no completed
-  ports check within `PORTS_RECENCY_DAYS` (default 14) at the program's
-  current profile. Changing profile re-checks IPs sooner.
-- Profiles are per program: `top100` (most common 100 ports, default),
-  `top1000`, or `full` (all 65535 ports, explicit choice only).
-- CDN/WAF IPs (naabu detection) are limited to 80/443 by naabu itself and
-  again by the API, and flagged `is_cdn`. Closed ports are not stored.
-- New open ports record `port_new` change events (once per IP+port, folded
-  into `host_new` for hosts first seen since the last ports run), with the
-  first completed run per domain as a quiet baseline.
+- Eligibility is decided by the API: resolved in-scope IPs with no completed ports check within `PORTS_RECENCY_DAYS` (default 14) at the program's current profile. Changing profile re-checks IPs sooner.
+- Profiles are per program: `top100` (most common 100 ports, default), `top1000`, or `full` (all 65535 ports, explicit choice only).
+- CDN/WAF IPs (naabu detection) are limited to 80/443 by naabu itself and again by the API, and flagged `is_cdn`. Closed ports are not stored.
+- New open ports record `port_new` change events (once per IP+port, folded into `host_new` for hosts first seen since the last ports run), with the first completed run per domain as a quiet baseline.
 
 ### Search syntax
 
-The Data page search box (and `GET /data?q=…`) accepts Shodan-style terms,
-all ANDed: `tech:wordpress`, `port:443` (HTTP service port *or* open port),
-`status:200`, `title:login`, `domain:example.com`, `new:7d` (or bare `new:`
-for unacknowledged changes at any age), `cdn:false`. Bare words search
-hostnames, CNAMEs, program names and service titles; double quotes keep
-phrases together (`title:"login page"`). Invalid syntax returns a friendly
-message listing the keys. The same syntax drives the hosts list, the
-counts, the services view (`/data/services`), the program HTTP list and the
-CSV export (`/data/export.csv`, streamed, formula-escaped, capped by
-`EXPORT_MAX_ROWS`). There is no `finding:` key yet — no findings are
-collected.
+The Data page search box (and `GET /data?q=…`) accepts Shodan-style terms, all ANDed: `tech:wordpress`, `port:443` (HTTP service port *or* open port), `status:200`, `title:login`, `domain:example.com`, `new:7d` (or bare `new:` for unacknowledged changes at any age), `cdn:false`. Bare words search hostnames, CNAMEs, program names and service titles; double quotes keep phrases together (`title:"login page"`). Invalid syntax returns a friendly message listing the keys. The same syntax drives the hosts list, the counts, the services view (`/data/services`), the program HTTP list and the CSV export (`/data/export.csv`, streamed, formula-escaped, capped by `EXPORT_MAX_ROWS`). There is no `finding:` key yet — no findings are collected.
 
 ### Configuration
 
@@ -285,41 +277,28 @@ The dashboard should call the API through Next.js (rewrites or route handlers), 
 
 Keep all secrets in environment variables and never commit them.
 
-## Deployment
+### Frontend conventions
 
-SurfaceX is designed to run on free tiers:
+The dashboard uses atomic design only: `components/atoms`, `molecules`, `organisms`, and `templates`; `app/` contains pages. shadcn/ui primitives are atoms. Do not create feature folders such as `components/programs/`. See [`ARCHITECTURE.md`](ARCHITECTURE.md#frontend-design-structure).
 
-- **Dashboard:** Vercel
-- **API:** Render
-- **Database:** Neon
-- **Worker:** your own machine or a small server
+</details>
 
-Active scanning stages should always run from a machine you control, never from CI or shared sandboxes.
+---
 
-## Roadmap
+## Contributing / Status
 
-- [x] Architecture and database design
-- [x] API with worker authentication and job endpoints
-- [x] Worker with passive subdomain discovery (nine source modules; keyless set is configurable)
-- [x] Dashboard with programs, jobs, and results
-- [x] DNS resolution as a separate queued stage (`dnsx`)
-- [x] HTTP probing on ports 80 and 443 (`httpx`)
-- [x] HTTP enrichment (title, technologies, favicon, headers, final URL)
-- [x] Cross-program data inventory (one row per hostname)
-- [x] Change tracking (new/changed hosts and services, baselines, debounced title/tech changes, "New changes" filter)
-- [x] Port scanning stage (`naabu`, top-100/1000/full profiles, CDN limited to web ports)
-- [x] TLS certificate info on HTTP services (`-tls-grab`, SAN candidates, `cert_changed` events)
-- [ ] Opt-in vulnerability checks
-- [ ] DNS brute force with wildcard filtering
-- [ ] c99 manual import
-- [x] Search syntax across hosts/services (tech/port/status/title/domain/new/cdn) with CSV export
-- [ ] Telegram alerts (new or changed hosts and services)
-- [ ] Scheduled scans
+SurfaceX is in **active development**. The core architecture is defined and the first version is being built.
 
-## Responsible use
+Issues and PRs are welcome once the MVP stabilizes.
+
+---
+
+## Responsible Use
 
 SurfaceX is for security testing you are authorized to perform. Only scan targets that are in scope for a program you have permission to test, and follow each program's rules on rate limits and allowed techniques. You are responsible for how you use this tool.
 
+---
+
 ## License
 
-To be decided.
+TBD
